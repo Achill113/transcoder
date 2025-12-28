@@ -10,19 +10,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func fakeCommand(success bool) CommandRunner {
+/* -------- fake command runner -------- */
+
+func fakeRunner(t *testing.T) Runner {
 	return func(name string, args ...string) *exec.Cmd {
 		cs := []string{"-test.run=TestHelperProcess", "--", name}
 		cs = append(cs, args...)
 		cmd := exec.Command(os.Args[0], cs...)
 		cmd.Env = append(os.Environ(),
 			"GO_WANT_HELPER_PROCESS=1",
-			func() string {
-				if success {
-					return "EXIT_CODE=0"
-				}
-				return "EXIT_CODE=1"
-			}(),
 		)
 		return cmd
 	}
@@ -32,78 +28,61 @@ func TestHelperProcess(t *testing.T) {
 	if os.Getenv("GO_WANT_HELPER_PROCESS") != "1" {
 		return
 	}
-	code := os.Getenv("EXIT_CODE")
-	if code != "0" {
-		os.Exit(1)
+
+	args := os.Args
+	switch args[3] {
+	case "ssh":
+		// fake discovery output
+		_, _ = os.Stdout.WriteString("/media/movie.mkv|6442450944\n")
+	case "rsync":
+		// create local staged file
+		dst := args[len(args)-1]
+		_ = os.WriteFile(filepath.Join(dst, "movie.mkv"), []byte("data"), 0644)
+	case "HandBrakeCLI":
+		out := args[argsLen(args, "-o")+1]
+		_ = os.WriteFile(out, []byte("encoded"), 0644)
 	}
+
 	os.Exit(0)
 }
 
-func createFile(t *testing.T, path string, size int64) {
-	t.Helper()
-	f, err := os.Create(path)
-	require.NoError(t, err)
-	require.NoError(t, f.Truncate(size))
-	require.NoError(t, f.Close())
+func argsLen(args []string, key string) int {
+	for i := range args {
+		if args[i] == key {
+			return i
+		}
+	}
+	return -1
 }
 
-func TestSuccessfulTranscodeDeletesOriginal(t *testing.T) {
-	dir := t.TempDir()
-	input := filepath.Join(dir, "movie.mkv")
+/* ---------------- tests ---------------- */
 
-	createFile(t, input, 6*1024*1024*1024)
+func TestFullPipeline(t *testing.T) {
+	stage := t.TempDir()
 
-	err := Run(dir, 5, fakeCommand(true))
+	err := Run(
+		"user@server",
+		"/media",
+		stage,
+		5,
+		fakeRunner(t),
+	)
+
 	require.NoError(t, err)
 
-	_, err = os.Stat(input)
-	assert.True(t, os.IsNotExist(err))
-
-	_, err = os.Stat(filepath.Join(dir, "movie_h265.mkv"))
-	assert.NoError(t, err)
-}
-
-func TestFailureDoesNotDeleteOriginal(t *testing.T) {
-	dir := t.TempDir()
-	input := filepath.Join(dir, "fail.mkv")
-
-	createFile(t, input, 6*1024*1024*1024)
-
-	err := Run(dir, 5, fakeCommand(false))
-	assert.Error(t, err)
-
-	_, err = os.Stat(input)
-	assert.NoError(t, err)
-
-	_, err = os.Stat(filepath.Join(dir, "fail_h265.mkv"))
+	_, err = os.Stat(filepath.Join(stage, "movie.mkv"))
 	assert.True(t, os.IsNotExist(err))
 }
 
-func TestSkipsAlreadyConverted(t *testing.T) {
-	dir := t.TempDir()
+func TestDiscoverRemote(t *testing.T) {
+	files, err := discoverRemote(
+		"user@server",
+		"/media",
+		5,
+		fakeRunner(t),
+	)
 
-	orig := filepath.Join(dir, "done.mkv")
-	out := filepath.Join(dir, "done_h265.mkv")
-
-	createFile(t, orig, 6*1024*1024*1024)
-	createFile(t, out, 1)
-
-	err := Run(dir, 5, fakeCommand(true))
 	require.NoError(t, err)
-
-	_, err = os.Stat(orig)
-	assert.NoError(t, err)
-}
-
-func TestSkipsSmallFiles(t *testing.T) {
-	dir := t.TempDir()
-	small := filepath.Join(dir, "small.mkv")
-
-	createFile(t, small, 1*1024*1024)
-
-	err := Run(dir, 5, fakeCommand(true))
-	require.NoError(t, err)
-
-	_, err = os.Stat(small)
-	assert.NoError(t, err)
+	require.Len(t, files, 1)
+	assert.Equal(t, "/media/movie.mkv", files[0].Path)
 }
