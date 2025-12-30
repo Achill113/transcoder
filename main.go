@@ -9,12 +9,12 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/Achill113/transcoder/copier"
+	"github.com/Achill113/transcoder/runner"
 )
 
 const preset = "H.265 VCN 1080p"
-
-// Runner abstracts exec.Command for testing
-type Runner func(name string, args ...string) *exec.Cmd
 
 type RemoteFile struct {
 	Path string
@@ -32,7 +32,14 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := Run(*server, *remotePath, *localStage, *minSizeGb, exec.Command); err != nil {
+	runner := exec.Command
+	cp, err := copier.SelectCopier(runner)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
+	if err := Run(*server, *remotePath, *localStage, *minSizeGb, runner, cp); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -48,7 +55,8 @@ func Run(
 	remoteRoot string,
 	localStage string,
 	minSizeGb int64,
-	run Runner,
+	run runner.Runner,
+	copier copier.Copier,
 ) error {
 	files, err := discoverRemote(server, remoteRoot, minSizeGb, run)
 	if err != nil {
@@ -58,7 +66,7 @@ func Run(
 	for i, f := range files {
 		logf("(%d/%d) Starting: %s", i+1, len(files), f.Path)
 
-		localInput, err := rsyncFrom(server, f.Path, localStage, run)
+		localInput, err := copier.CopyFrom(server, f.Path, localStage)
 		if err != nil {
 			return err
 		}
@@ -74,7 +82,7 @@ func Run(
 
 		logf("(%d/%d) Transcode complete", i+1, len(files))
 
-		if err := rsyncTo(server, localOutput, filepath.Dir(f.Path), run); err != nil {
+		if err := copier.CopyTo(server, localOutput, filepath.Dir(f.Path)); err != nil {
 			return err
 		}
 
@@ -91,13 +99,13 @@ func Run(
 
 /* ---------------- core operations ---------------- */
 
-func discoverRemote(server, root string, minSizeGb int64, run Runner) ([]RemoteFile, error) {
+func discoverRemote(server, root string, minSizeGb int64, run runner.Runner) ([]RemoteFile, error) {
 	cmd := run(
 		"ssh",
 		server,
 		"sh", "-c",
 		fmt.Sprintf(
-			`set +H; find %q -type f -name '*.mkv' -size +%dG ! -name '*_h265.mkv'`,
+			`set +H; exec find %q -type f -name '*.mkv' -size +%dG ! -name '*_h265.mkv'`,
 			root,
 			minSizeGb,
 		),
@@ -118,34 +126,23 @@ func discoverRemote(server, root string, minSizeGb int64, run Runner) ([]RemoteF
 
 	for scanner.Scan() {
 		path := strings.TrimSpace(scanner.Text())
+
 		if path == "" {
 			continue
 		}
+
+		if !strings.HasPrefix(path, "/") {
+			logf("Skipping non-path output: %q", path)
+			continue
+		}
+
 		files = append(files, RemoteFile{Path: path})
 	}
 
 	return files, scanner.Err()
 }
 
-func rsyncFrom(server, remotePath, localDir string, run Runner) (string, error) {
-	cmd := run(
-		"rsync",
-		"-a",
-		server+":"+remotePath,
-		localDir,
-	)
-
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-
-	if err := cmd.Run(); err != nil {
-		return "", err
-	}
-
-	return filepath.Join(localDir, filepath.Base(remotePath)), nil
-}
-
-func transcode(input, output string, run Runner) error {
+func transcode(input, output string, run runner.Runner) error {
 	cmd := run(
 		"HandBrakeCLI",
 		"-i", input,
@@ -164,28 +161,4 @@ func transcode(input, output string, run Runner) error {
 	}
 
 	return nil
-}
-
-func rsyncTo(server, localFile, remoteDir string, run Runner) error {
-	tmp := filepath.Base(localFile) + ".tmp"
-
-	if err := run(
-		"rsync",
-		"-a",
-		localFile,
-		server+":"+remoteDir+"/"+tmp,
-	).Run(); err != nil {
-		return err
-	}
-
-	return run(
-		"ssh",
-		server,
-		fmt.Sprintf("mv %s/%s %s/%s",
-			remoteDir,
-			tmp,
-			remoteDir,
-			filepath.Base(localFile),
-		),
-	).Run()
 }
