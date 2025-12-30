@@ -18,23 +18,23 @@ type Copier interface {
 func SelectCopier(run runner.Runner) (Copier, error) {
 	if runtime.GOOS != "windows" {
 		if _, err := exec.LookPath("rsync"); err == nil {
-			return RsyncCopier{run: run}, nil
+			return RsyncCopier{Run: run}, nil
 		}
 	}
 
 	if _, err := exec.LookPath("scp"); err == nil {
-		return ScpCopier{run: run}, nil
+		return ScpCopier{Run: run}, nil
 	}
 
 	return nil, fmt.Errorf("neither rsync nor scp found in PATH")
 }
 
 type RsyncCopier struct {
-	run runner.Runner
+	Run runner.Runner
 }
 
 func (c RsyncCopier) CopyFrom(server, remotePath, localDir string) (string, error) {
-	cmd := c.run(
+	cmd := c.Run(
 		"rsync",
 		"-a",
 		"--info=progress2",
@@ -55,7 +55,7 @@ func (c RsyncCopier) CopyFrom(server, remotePath, localDir string) (string, erro
 func (c RsyncCopier) CopyTo(server, localFile, remoteDir string) error {
 	tmp := filepath.Base(localFile) + ".tmp"
 
-	if err := c.run(
+	if err := c.Run(
 		"rsync",
 		"-a",
 		localFile,
@@ -64,7 +64,7 @@ func (c RsyncCopier) CopyTo(server, localFile, remoteDir string) error {
 		return err
 	}
 
-	return c.run(
+	return c.Run(
 		"ssh",
 		server,
 		fmt.Sprintf("mv %q %q",
@@ -75,11 +75,11 @@ func (c RsyncCopier) CopyTo(server, localFile, remoteDir string) error {
 }
 
 type ScpCopier struct {
-	run runner.Runner
+	Run runner.Runner
 }
 
 func (c ScpCopier) CopyFrom(server, remotePath, localDir string) (string, error) {
-	cmd := c.run(
+	cmd := c.Run(
 		"scp",
 		server+":"+remotePath,
 		localDir,
@@ -98,7 +98,7 @@ func (c ScpCopier) CopyFrom(server, remotePath, localDir string) (string, error)
 func (c ScpCopier) CopyTo(server, localFile, remoteDir string) error {
 	tmp := filepath.Base(localFile) + ".tmp"
 
-	if err := c.run(
+	if err := c.Run(
 		"scp",
 		localFile,
 		server+":"+remoteDir+"/"+tmp,
@@ -106,14 +106,13 @@ func (c ScpCopier) CopyTo(server, localFile, remoteDir string) error {
 		return err
 	}
 
-	return c.run(
+	return c.Run(
 		"ssh",
 		server,
-		fmt.Sprintf("mv %s/%s %s/%s",
-			remoteDir,
-			tmp,
-			remoteDir,
-			filepath.Base(localFile),
+		"sh", "-c",
+		fmt.Sprintf("mv %q %q",
+			remoteDir+"/"+tmp,
+			remoteDir+"/"+filepath.Base(localFile),
 		),
 	).Run()
 }

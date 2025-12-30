@@ -25,6 +25,7 @@ func main() {
 	remotePath := flag.String("path", "", "remote media root path")
 	localStage := flag.String("stage", os.TempDir(), "local staging directory")
 	minSizeGb := flag.Int64("min-size-gb", 5, "minimum size in GB")
+	dryRun := flag.Bool("dry-run", false, "only discover and list files without processing")
 	flag.Parse()
 
 	if *server == "" || *remotePath == "" {
@@ -39,7 +40,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := Run(*server, *remotePath, *localStage, *minSizeGb, runner, cp); err != nil {
+	if err := Run(*server, *remotePath, *localStage, *minSizeGb, *dryRun, runner, cp); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -55,12 +56,21 @@ func Run(
 	remoteRoot string,
 	localStage string,
 	minSizeGb int64,
+	dryRun bool,
 	run runner.Runner,
 	copier copier.Copier,
 ) error {
 	files, err := discoverRemote(server, remoteRoot, minSizeGb, run)
 	if err != nil {
 		return err
+	}
+
+	if dryRun {
+		fmt.Printf("Found %d file(s) to process:\n\n", len(files))
+		for i, f := range files {
+			fmt.Printf("%d. %s\n", i+1, f.Path)
+		}
+		return nil
 	}
 
 	for i, f := range files {
@@ -87,6 +97,14 @@ func Run(
 		}
 
 		logf("(%d/%d) Uploaded result", i+1, len(files))
+
+		// Remove the original file from the server
+		logf("(%d/%d) Removing original file from server", i+1, len(files))
+		if err := run("ssh", server, "sh", "-c", fmt.Sprintf("rm -f %q", f.Path)).Run(); err != nil {
+			return fmt.Errorf("failed to remove original file %s: %w", f.Path, err)
+		}
+
+		logf("(%d/%d) Removed original file from server", i+1, len(files))
 
 		_ = os.Remove(localInput)
 		_ = os.Remove(localOutput)

@@ -6,13 +6,15 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/Achill113/transcoder/copier"
+	"github.com/Achill113/transcoder/runner"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 /* -------- fake command runner -------- */
 
-func fakeRunner(t *testing.T) Runner {
+func fakeRunner(t *testing.T) runner.Runner {
 	return func(name string, args ...string) *exec.Cmd {
 		cs := []string{"-test.run=TestHelperProcess", "--", name}
 		cs = append(cs, args...)
@@ -32,8 +34,13 @@ func TestHelperProcess(t *testing.T) {
 	args := os.Args
 	switch args[3] {
 	case "ssh":
-		// fake discovery output
-		_, _ = os.Stdout.WriteString("/media/movie.mkv|6442450944\n")
+		// Check if it's the rm command (removing original file)
+		if len(args) > 4 && args[4] == "rm" {
+			// do nothing, just succeed
+		} else {
+			// fake discovery output (find command)
+			_, _ = os.Stdout.WriteString("/media/movie.mkv\n")
+		}
 	case "rsync":
 		// create local staged file
 		dst := args[len(args)-1]
@@ -60,12 +67,17 @@ func argsLen(args []string, key string) int {
 func TestFullPipeline(t *testing.T) {
 	stage := t.TempDir()
 
+	run := fakeRunner(t)
+	cp := copier.RsyncCopier{Run: run}
+
 	err := Run(
 		"user@server",
 		"/media",
 		stage,
 		5,
-		fakeRunner(t),
+		false,
+		run,
+		cp,
 	)
 
 	require.NoError(t, err)
