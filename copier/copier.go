@@ -67,11 +67,9 @@ func (c RsyncCopier) CopyTo(server, localFile, remoteDir string) error {
 	return c.run(
 		"ssh",
 		server,
-		fmt.Sprintf("mv %s/%s %s/%s",
-			remoteDir,
-			tmp,
-			remoteDir,
-			filepath.Base(localFile),
+		fmt.Sprintf("mv %q %q",
+			remoteDir+"/"+tmp,
+			remoteDir+"/"+filepath.Base(localFile),
 		),
 	).Run()
 }
