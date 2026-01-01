@@ -78,8 +78,13 @@ func Run(
 
 		logf("(%d/%d) Removed original file from server", i+1, len(files))
 
-		_ = os.Remove(localInput)
-		_ = os.Remove(localOutput)
+		if err := os.Remove(localInput); err != nil {
+			return fmt.Errorf("failed to remove local input file %s: %w", localInput, err)
+		}
+
+		if err := os.Remove(localOutput); err != nil {
+			return fmt.Errorf("failed to remove local output file %s: %w", localOutput, err)
+		}
 
 		logf("(%d/%d) Finished: %s", i+1, len(files), f.Path)
 	}

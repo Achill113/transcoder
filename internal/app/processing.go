@@ -275,8 +275,19 @@ func (m ProcessingModel) processFile() tea.Cmd {
 			}
 		}
 
-		_ = os.Remove(localInput)
-		_ = os.Remove(localOutput)
+		if err := os.Remove(localInput); err != nil {
+			return FileCompleteMsg{
+				FileIndex: fileIndex,
+				Err:       fmt.Errorf("failed to remove local input file %s: %w", localInput, err),
+			}
+		}
+
+		if err := os.Remove(localOutput); err != nil {
+			return FileCompleteMsg{
+				FileIndex: fileIndex,
+				Err:       fmt.Errorf("failed to remove local output file %s: %w", localOutput, err),
+			}
+		}
 
 		return FileCompleteMsg{
 			FileIndex: fileIndex,

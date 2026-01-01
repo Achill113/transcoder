@@ -99,3 +99,60 @@ func TestDiscoverRemote(t *testing.T) {
 	require.Len(t, files, 1)
 	assert.Equal(t, "/media/movie.mkv", files[0].Path)
 }
+
+func TestRemoteFileRemoval(t *testing.T) {
+	// Track SSH commands to verify rm is called
+	var sshCommands [][]string
+
+	runnerWithTracking := func(name string, args ...string) *exec.Cmd {
+		if name == "ssh" {
+			sshCommands = append(sshCommands, args)
+		}
+
+		// Use the standard helper process
+		cs := []string{"-test.run=TestHelperProcess", "--", name}
+		cs = append(cs, args...)
+		cmd := exec.Command(os.Args[0], cs...)
+		cmd.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1")
+		return cmd
+	}
+
+	stage := t.TempDir()
+	cp := copier.RsyncCopier{Run: runnerWithTracking}
+
+	err := core.Run("user@server", "/media", stage, 5, false, runnerWithTracking, cp)
+	require.NoError(t, err)
+
+	// Verify that a remote removal command was executed
+	foundRemoval := false
+	for _, args := range sshCommands {
+		// Look for: sh -c "rm -f ..."
+		if len(args) >= 4 && args[1] == "sh" && args[2] == "-c" {
+			if len(args) > 3 && (args[3] == "rm" || (len(args[3]) >= 2 && args[3][:2] == "rm")) {
+				foundRemoval = true
+				// Verify it uses sh -c
+				assert.Equal(t, "sh", args[1], "should use sh")
+				assert.Equal(t, "-c", args[2], "should use -c")
+				break
+			}
+		}
+	}
+
+	assert.True(t, foundRemoval, "should execute remote file removal command with sh -c")
+}
+
+func TestLocalFileRemoval(t *testing.T) {
+	stage := t.TempDir()
+	run := fakeRunner(t)
+	cp := copier.RsyncCopier{Run: run}
+
+	err := core.Run("user@server", "/media", stage, 5, false, run, cp)
+	require.NoError(t, err)
+
+	// Verify local files are removed after processing
+	files, err := os.ReadDir(stage)
+	require.NoError(t, err)
+
+	// Directory should be empty (both input and output files removed)
+	assert.Empty(t, files, "local files should be removed after processing")
+}
