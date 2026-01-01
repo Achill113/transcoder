@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"bufio"
@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Achill113/transcoder/copier"
-	"github.com/Achill113/transcoder/runner"
+	"github.com/Achill113/transcoder/internal/copier"
+	"github.com/Achill113/transcoder/internal/runner"
 )
 
 const preset = "H.265 VCN 1080p"
@@ -32,7 +32,7 @@ func Run(
 	run runner.Runner,
 	copier copier.Copier,
 ) error {
-	files, err := discoverRemote(server, remoteRoot, minSizeGb, run)
+	files, err := DiscoverRemote(server, remoteRoot, minSizeGb, run)
 	if err != nil {
 		return err
 	}
@@ -58,7 +58,7 @@ func Run(
 		localOutput := strings.TrimSuffix(localInput, ".mkv") + "_h265.mkv"
 
 		logf("(%d/%d) Transcoding…", i+1, len(files))
-		if err := transcode(localInput, localOutput, run); err != nil {
+		if err := Transcode(localInput, localOutput, run); err != nil {
 			return err
 		}
 
@@ -87,7 +87,7 @@ func Run(
 	return nil
 }
 
-func discoverRemote(server, root string, minSizeGb int64, run runner.Runner) ([]RemoteFile, error) {
+func DiscoverRemote(server, root string, minSizeGb int64, run runner.Runner) ([]RemoteFile, error) {
 	cmd := run(
 		"ssh",
 		server,
@@ -130,7 +130,7 @@ func discoverRemote(server, root string, minSizeGb int64, run runner.Runner) ([]
 	return files, scanner.Err()
 }
 
-func transcode(input, output string, run runner.Runner) error {
+func Transcode(input, output string, run runner.Runner) error {
 	cmd := run(
 		"HandBrakeCLI",
 		"-i", input,
@@ -152,11 +152,11 @@ func transcode(input, output string, run runner.Runner) error {
 }
 
 // Helper to create the output filename from input
-func makeOutputPath(input string) string {
+func MakeOutputPath(input string) string {
 	return strings.TrimSuffix(input, ".mkv") + "_h265.mkv"
 }
 
 // RemoveOriginalFromServer removes the original file from the remote server
-func removeOriginalFromServer(server, remotePath string, run runner.Runner) error {
+func RemoveOriginalFromServer(server, remotePath string, run runner.Runner) error {
 	return run("ssh", server, "sh", "-c", fmt.Sprintf("rm -f %q", remotePath)).Run()
 }

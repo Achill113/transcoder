@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/Achill113/transcoder/runner"
+	"github.com/Achill113/transcoder/internal/runner"
 )
 
 type Copier interface {

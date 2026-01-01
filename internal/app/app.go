@@ -1,8 +1,8 @@
-package main
+package app
 
 import (
-	"github.com/Achill113/transcoder/copier"
-	"github.com/Achill113/transcoder/runner"
+	"github.com/Achill113/transcoder/internal/copier"
+	"github.com/Achill113/transcoder/internal/runner"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -15,7 +15,7 @@ const (
 	ScreenProcessing
 )
 
-type AppModel struct {
+type Model struct {
 	screen          Screen
 	configModel     ConfigModel
 	discoveryModel  DiscoveryModel
@@ -30,8 +30,8 @@ type AppModel struct {
 	config ProcessConfig
 }
 
-func NewApp(run runner.Runner, cp copier.Copier) AppModel {
-	return AppModel{
+func New(run runner.Runner, cp copier.Copier) Model {
+	return Model{
 		screen:      ScreenConfig,
 		configModel: NewConfigModel(),
 		runner:      run,
@@ -39,11 +39,11 @@ func NewApp(run runner.Runner, cp copier.Copier) AppModel {
 	}
 }
 
-func (m AppModel) Init() tea.Cmd {
+func (m Model) Init() tea.Cmd {
 	return m.configModel.Init()
 }
 
-func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -171,7 +171,7 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m AppModel) View() string {
+func (m Model) View() string {
 	switch m.screen {
 	case ScreenConfig:
 		return m.configModel.View()

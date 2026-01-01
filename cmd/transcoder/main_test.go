@@ -6,8 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Achill113/transcoder/copier"
-	"github.com/Achill113/transcoder/runner"
+	"github.com/Achill113/transcoder/internal/copier"
+	"github.com/Achill113/transcoder/internal/core"
+	"github.com/Achill113/transcoder/internal/runner"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -70,7 +71,7 @@ func TestFullPipeline(t *testing.T) {
 	run := fakeRunner(t)
 	cp := copier.RsyncCopier{Run: run}
 
-	err := Run(
+	err := core.Run(
 		"user@server",
 		"/media",
 		stage,
@@ -87,7 +88,7 @@ func TestFullPipeline(t *testing.T) {
 }
 
 func TestDiscoverRemote(t *testing.T) {
-	files, err := discoverRemote(
+	files, err := core.DiscoverRemote(
 		"user@server",
 		"/media",
 		5,

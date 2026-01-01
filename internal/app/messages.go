@@ -1,4 +1,6 @@
-package main
+package app
+
+import "github.com/Achill113/transcoder/internal/core"
 
 // ProcessingPhase represents the current phase of file processing
 type ProcessingPhase int
@@ -35,13 +37,13 @@ type ConfigCompleteMsg struct {
 
 // FilesDiscoveredMsg is sent when file discovery completes
 type FilesDiscoveredMsg struct {
-	Files []RemoteFile
+	Files []core.RemoteFile
 	Err   error
 }
 
 // SelectionCompleteMsg is sent when the user finishes selecting files
 type SelectionCompleteMsg struct {
-	SelectedFiles []RemoteFile
+	SelectedFiles []core.RemoteFile
 }
 
 // PhaseChangeMsg is sent when processing moves to a new phase

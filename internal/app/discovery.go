@@ -1,9 +1,10 @@
-package main
+package app
 
 import (
 	"fmt"
 
-	"github.com/Achill113/transcoder/runner"
+	"github.com/Achill113/transcoder/internal/core"
+	"github.com/Achill113/transcoder/internal/runner"
 	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -85,7 +86,7 @@ func (m DiscoveryModel) View() string {
 
 func (m DiscoveryModel) discover() tea.Cmd {
 	return func() tea.Msg {
-		files, err := discoverRemote(m.server, m.path, m.minSizeGb, m.runner)
+		files, err := core.DiscoverRemote(m.server, m.path, m.minSizeGb, m.runner)
 		if err != nil {
 			return FilesDiscoveredMsg{
 				Files: nil,

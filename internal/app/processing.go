@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"fmt"
@@ -6,8 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/Achill113/transcoder/copier"
-	"github.com/Achill113/transcoder/runner"
+	"github.com/Achill113/transcoder/internal/copier"
+	"github.com/Achill113/transcoder/internal/core"
+	"github.com/Achill113/transcoder/internal/runner"
 	"github.com/charmbracelet/bubbles/progress"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
@@ -28,7 +29,7 @@ type ProcessConfig struct {
 }
 
 type ProcessingModel struct {
-	files          []RemoteFile
+	files          []core.RemoteFile
 	currentIndex   int
 	phase          ProcessingPhase
 	logs           []string
@@ -49,7 +50,7 @@ type ProcessingModel struct {
 
 type logMsg string
 
-func NewProcessingModel(files []RemoteFile, config ProcessConfig, run runner.Runner, cp copier.Copier) ProcessingModel {
+func NewProcessingModel(files []core.RemoteFile, config ProcessConfig, run runner.Runner, cp copier.Copier) ProcessingModel {
 	// Initialize with default viewport
 	vp := viewport.New(80, 20)
 	vp.SetContent("")
@@ -248,9 +249,9 @@ func (m ProcessingModel) processFile() tea.Cmd {
 		}
 
 		// Transcode phase
-		localOutput := makeOutputPath(localInput)
+		localOutput := core.MakeOutputPath(localInput)
 
-		if err := transcode(localInput, localOutput, m.runner); err != nil {
+		if err := core.Transcode(localInput, localOutput, m.runner); err != nil {
 			_ = os.Remove(localOutput)
 			return FileCompleteMsg{
 				FileIndex: fileIndex,
@@ -267,7 +268,7 @@ func (m ProcessingModel) processFile() tea.Cmd {
 		}
 
 		// Cleanup phase
-		if err := removeOriginalFromServer(m.config.Server, file.Path, m.runner); err != nil {
+		if err := core.RemoveOriginalFromServer(m.config.Server, file.Path, m.runner); err != nil {
 			return FileCompleteMsg{
 				FileIndex: fileIndex,
 				Err:       fmt.Errorf("cleanup failed: %w", err),

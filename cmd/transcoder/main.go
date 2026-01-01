@@ -5,7 +5,8 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/Achill113/transcoder/copier"
+	"github.com/Achill113/transcoder/internal/app"
+	"github.com/Achill113/transcoder/internal/copier"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -17,9 +18,9 @@ func main() {
 		os.Exit(1)
 	}
 
-	app := NewApp(runner, cp)
+	appModel := app.New(runner, cp)
 
-	p := tea.NewProgram(app, tea.WithAltScreen())
+	p := tea.NewProgram(appModel, tea.WithAltScreen())
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

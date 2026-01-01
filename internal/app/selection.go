@@ -1,9 +1,10 @@
-package main
+package app
 
 import (
 	"fmt"
 	"strings"
 
+	"github.com/Achill113/transcoder/internal/core"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -17,7 +18,7 @@ var (
 )
 
 type SelectionModel struct {
-	files    []RemoteFile
+	files    []core.RemoteFile
 	selected map[int]bool
 	cursor   int
 	viewport viewport.Model
@@ -26,7 +27,7 @@ type SelectionModel struct {
 	height   int
 }
 
-func NewSelectionModel(files []RemoteFile) SelectionModel {
+func NewSelectionModel(files []core.RemoteFile) SelectionModel {
 	selected := make(map[int]bool)
 	// Select all files by default
 	for i := range files {
@@ -156,7 +157,7 @@ func (m SelectionModel) renderFileList() string {
 
 func (m SelectionModel) submit() tea.Cmd {
 	return func() tea.Msg {
-		var selectedFiles []RemoteFile
+		var selectedFiles []core.RemoteFile
 		for i, file := range m.files {
 			if m.selected[i] {
 				selectedFiles = append(selectedFiles, file)
