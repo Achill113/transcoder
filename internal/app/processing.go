@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -46,6 +47,8 @@ type ProcessingModel struct {
 	width          int
 	height         int
 	ready          bool
+	ctx            context.Context
+	cancel         context.CancelFunc
 }
 
 type logMsg string
@@ -54,6 +57,8 @@ func NewProcessingModel(files []core.RemoteFile, config ProcessConfig, run runne
 	// Initialize with default viewport
 	vp := viewport.New(80, 20)
 	vp.SetContent("")
+
+	ctx, cancel := context.WithCancel(context.Background())
 
 	return ProcessingModel{
 		files:        files,
@@ -66,6 +71,8 @@ func NewProcessingModel(files []core.RemoteFile, config ProcessConfig, run runne
 		runner:       run,
 		config:       config,
 		ready:        true,
+		ctx:          ctx,
+		cancel:       cancel,
 	}
 }
 
@@ -89,8 +96,16 @@ func (m ProcessingModel) Update(msg tea.Msg) (ProcessingModel, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 
-		m.logViewport.Width = msg.Width
-		m.logViewport.Height = msg.Height - 15
+		// Reserve space for:
+		// - Progress section: 9 lines (title + file + phase + progress + padding + borders)
+		// - Console section: remaining height with borders and title
+		// - Margins and spacing: 2 lines
+		progressSectionHeight := 9
+		spacing := 2
+
+		// Viewport should fit inside the border
+		m.logViewport.Width = msg.Width - 4                                     // Account for border padding
+		m.logViewport.Height = msg.Height - progressSectionHeight - spacing - 5 // Account for borders, title, and spacing
 
 		m.updateLogView()
 		return m, nil
@@ -98,6 +113,10 @@ func (m ProcessingModel) Update(msg tea.Msg) (ProcessingModel, tea.Cmd) {
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "ctrl+c":
+			// Cancel any running operations
+			if m.cancel != nil {
+				m.cancel()
+			}
 			return m, tea.Quit
 		}
 
@@ -111,13 +130,36 @@ func (m ProcessingModel) Update(msg tea.Msg) (ProcessingModel, tea.Cmd) {
 		m.currentPercent = 0
 		m.addLog(fmt.Sprintf("Phase: %s", msg.Phase.String()))
 		m.updateLogView()
+		if msg.ContinueCmd != nil {
+			return m, msg.ContinueCmd
+		}
+		return m, nil
+
+	case CopyProgressMsg:
+		// Only update progress if we have a valid percentage
+		if msg.Percent > 0 {
+			m.currentPercent = msg.Percent / 100.0
+		}
+		if msg.Line != "" {
+			m.addLog(msg.Line)
+			m.updateLogView()
+		}
+		if msg.ContinueCmd != nil {
+			return m, msg.ContinueCmd
+		}
 		return m, nil
 
 	case TranscodeProgressMsg:
-		m.currentPercent = msg.Percent / 100.0
-		if msg.Percent > 0 && int(msg.Percent)%10 == 0 {
-			m.addLog(fmt.Sprintf("Progress: %.0f%%", msg.Percent))
+		// Only update progress if we have a valid percentage
+		if msg.Percent > 0 {
+			m.currentPercent = msg.Percent / 100.0
+		}
+		if msg.Line != "" {
+			m.addLog(msg.Line)
 			m.updateLogView()
+		}
+		if msg.ContinueCmd != nil {
+			return m, msg.ContinueCmd
 		}
 		return m, nil
 
@@ -166,31 +208,49 @@ func (m ProcessingModel) View() string {
 		return m.renderSummary()
 	}
 
-	// Header with progress
+	// Progress Section with rounded border
 	header := titleStyle.Render(fmt.Sprintf("Processing Files (%d/%d)", m.currentIndex+1, len(m.files)))
 
-	// Current file
 	currentFile := ""
 	if m.currentIndex < len(m.files) {
 		currentFile = fileStyle.Render(filepath.Base(m.files[m.currentIndex].Path))
 	}
 
-	// Phase indicator
 	phaseIndicator := phaseStyle.Render(m.phase.String())
-
-	// Progress bar
 	progressBar := m.progressBar.ViewAs(m.currentPercent)
 
-	// Log viewer
-	logView := m.logViewport.View()
-
-	return fmt.Sprintf("%s\n\nFile: %s\nPhase: %s\n\n%s\n\n%s",
+	progressContent := fmt.Sprintf("%s\n\nFile: %s\nPhase: %s\n\n%s",
 		header,
 		currentFile,
 		phaseIndicator,
 		progressBar,
-		logView,
 	)
+
+	progressBox := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color("99")).
+		Padding(0, 1).
+		Width(m.width - 2).
+		Render(progressContent)
+
+	// Console Output Section with rounded border
+	consoleTitle := lipgloss.NewStyle().
+		Foreground(lipgloss.Color("240")).
+		Bold(true).
+		Render("Console Output")
+
+	consoleContent := fmt.Sprintf("%s\n%s", consoleTitle, m.logViewport.View())
+
+	logBox := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color("240")).
+		Padding(0, 1).
+		Width(m.width - 2).
+		Height(m.logViewport.Height + 3). // +3 for border and title
+		Render(consoleContent)
+
+	// Combine sections vertically
+	return lipgloss.JoinVertical(lipgloss.Left, progressBox, logBox)
 }
 
 func (m ProcessingModel) renderSummary() string {
@@ -238,60 +298,121 @@ func (m ProcessingModel) processFile() tea.Cmd {
 	fileIndex := m.currentIndex
 	file := m.files[fileIndex]
 
-	return func() tea.Msg {
+	// Create a channel for progress messages
+	msgChan := make(chan tea.Msg, 100)
+
+	// Create a listener function that captures the msgChan
+	var listenForMessages func() tea.Msg
+	listenForMessages = func() tea.Msg {
+		msg, ok := <-msgChan
+		if !ok {
+			return nil
+		}
+
+		// Wrap messages with continuation command
+		switch m := msg.(type) {
+		case PhaseChangeMsg:
+			m.ContinueCmd = listenForMessages
+			return m
+		case CopyProgressMsg:
+			m.ContinueCmd = listenForMessages
+			return m
+		case TranscodeProgressMsg:
+			m.ContinueCmd = listenForMessages
+			return m
+		default:
+			return msg
+		}
+	}
+
+	// Start processing in a goroutine
+	go func() {
+		defer close(msgChan)
+
 		// Download phase
-		localInput, err := m.copier.CopyFrom(m.config.Server, file.Path, m.config.Stage)
+		msgChan <- PhaseChangeMsg{Phase: PhaseDownload}
+		localInput, err := m.copier.CopyFrom(m.config.Server, file.Path, m.config.Stage, func(line string) {
+			percent, ok := ParseRsyncProgress(line)
+			if !ok {
+				percent = 0
+			}
+			msgChan <- CopyProgressMsg{Line: line, Percent: percent}
+		})
 		if err != nil {
-			return FileCompleteMsg{
+			msgChan <- FileCompleteMsg{
 				FileIndex: fileIndex,
 				Err:       fmt.Errorf("download failed: %w", err),
 			}
+			return
 		}
 
 		// Transcode phase
+		msgChan <- PhaseChangeMsg{Phase: PhaseTranscode}
 		localOutput := core.MakeOutputPath(localInput)
 
-		if err := core.Transcode(localInput, localOutput, m.runner); err != nil {
+		if err := core.Transcode(m.ctx, localInput, localOutput, m.runner, func(line string) {
+			percent, ok := ParseHandBrakeProgress(line)
+			if !ok {
+				percent = 0
+			}
+			msgChan <- TranscodeProgressMsg{Line: line, Percent: percent}
+		}); err != nil {
 			_ = os.Remove(localOutput)
-			return FileCompleteMsg{
+			msgChan <- FileCompleteMsg{
 				FileIndex: fileIndex,
 				Err:       fmt.Errorf("transcode failed: %w", err),
 			}
+			return
 		}
 
 		// Upload phase
-		if err := m.copier.CopyTo(m.config.Server, localOutput, filepath.Dir(file.Path)); err != nil {
-			return FileCompleteMsg{
+		msgChan <- PhaseChangeMsg{Phase: PhaseUpload}
+		if err := m.copier.CopyTo(m.config.Server, localOutput, filepath.Dir(file.Path), func(line string) {
+			percent, ok := ParseRsyncProgress(line)
+			if !ok {
+				percent = 0
+			}
+			msgChan <- CopyProgressMsg{Line: line, Percent: percent}
+		}); err != nil {
+			msgChan <- FileCompleteMsg{
 				FileIndex: fileIndex,
 				Err:       fmt.Errorf("upload failed: %w", err),
 			}
+			return
 		}
 
 		// Cleanup phase
+		msgChan <- PhaseChangeMsg{Phase: PhaseCleanup}
 		if err := core.RemoveOriginalFromServer(m.config.Server, file.Path, m.runner); err != nil {
-			return FileCompleteMsg{
+			msgChan <- FileCompleteMsg{
 				FileIndex: fileIndex,
 				Err:       fmt.Errorf("cleanup failed: %w", err),
 			}
+			return
 		}
 
 		if err := os.Remove(localInput); err != nil {
-			return FileCompleteMsg{
+			msgChan <- FileCompleteMsg{
 				FileIndex: fileIndex,
 				Err:       fmt.Errorf("failed to remove local input file %s: %w", localInput, err),
 			}
+			return
 		}
 
 		if err := os.Remove(localOutput); err != nil {
-			return FileCompleteMsg{
+			msgChan <- FileCompleteMsg{
 				FileIndex: fileIndex,
 				Err:       fmt.Errorf("failed to remove local output file %s: %w", localOutput, err),
 			}
+			return
 		}
 
-		return FileCompleteMsg{
+		msgChan <- FileCompleteMsg{
 			FileIndex: fileIndex,
 			Err:       nil,
 		}
-	}
+	}()
+
+	// Return the listener as a tea.Cmd
+	return listenForMessages
 }

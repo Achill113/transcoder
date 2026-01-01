@@ -1,7 +1,9 @@
 package copier
 
 import (
+	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,9 +12,55 @@ import (
 	"github.com/Achill113/transcoder/internal/runner"
 )
 
+func newScanner(r io.Reader) *bufio.Scanner {
+	scanner := bufio.NewScanner(r)
+	// Custom split function to handle both \n and \r
+	scanner.Split(func(data []byte, atEOF bool) (advance int, token []byte, err error) {
+		if atEOF && len(data) == 0 {
+			return 0, nil, nil
+		}
+		// Look for \r or \n
+		if i := indexOf(data, '\n'); i >= 0 {
+			// Found newline
+			return i + 1, dropCR(data[0:i]), nil
+		}
+		if i := indexOf(data, '\r'); i >= 0 {
+			// Found carriage return
+			// Check if next char is \n (CRLF)
+			if i+1 < len(data) && data[i+1] == '\n' {
+				return i + 2, data[0:i], nil
+			}
+			return i + 1, data[0:i], nil
+		}
+		// If at EOF, return what we have
+		if atEOF {
+			return len(data), dropCR(data), nil
+		}
+		// Request more data
+		return 0, nil, nil
+	})
+	return scanner
+}
+
+func indexOf(data []byte, char byte) int {
+	for i, b := range data {
+		if b == char {
+			return i
+		}
+	}
+	return -1
+}
+
+func dropCR(data []byte) []byte {
+	if len(data) > 0 && data[len(data)-1] == '\r' {
+		return data[0 : len(data)-1]
+	}
+	return data
+}
+
 type Copier interface {
-	CopyFrom(server, remotePath, localDir string) (string, error)
-	CopyTo(server, localFile, remoteDir string) error
+	CopyFrom(server, remotePath, localDir string, progressFunc func(line string)) (string, error)
+	CopyTo(server, localFile, remoteDir string, progressFunc func(line string)) error
 }
 
 func SelectCopier(run runner.Runner) (Copier, error) {
@@ -33,7 +81,7 @@ type RsyncCopier struct {
 	Run runner.Runner
 }
 
-func (c RsyncCopier) CopyFrom(server, remotePath, localDir string) (string, error) {
+func (c RsyncCopier) CopyFrom(server, remotePath, localDir string, progressFunc func(line string)) (string, error) {
 	cmd := c.Run(
 		"rsync",
 		"-a",
@@ -42,26 +90,106 @@ func (c RsyncCopier) CopyFrom(server, remotePath, localDir string) (string, erro
 		localDir,
 	)
 
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
+	if progressFunc != nil {
+		// Capture stdout and stderr to parse progress
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			return "", fmt.Errorf("failed to create stdout pipe: %w", err)
+		}
+		stderr, err := cmd.StderrPipe()
+		if err != nil {
+			return "", fmt.Errorf("failed to create stderr pipe: %w", err)
+		}
 
-	if err := cmd.Run(); err != nil {
-		return "", err
+		if err := cmd.Start(); err != nil {
+			return "", err
+		}
+
+		// Read both pipes in goroutines
+		done := make(chan struct{}, 2)
+		readPipe := func(r io.Reader) {
+			defer func() { done <- struct{}{} }()
+			scanner := newScanner(r)
+			for scanner.Scan() {
+				progressFunc(scanner.Text())
+			}
+		}
+
+		go readPipe(stdout)
+		go readPipe(stderr)
+
+		err = cmd.Wait()
+		<-done
+		<-done
+
+		if err != nil {
+			return "", err
+		}
+	} else {
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+
+		if err := cmd.Run(); err != nil {
+			return "", err
+		}
 	}
 
 	return filepath.Join(localDir, filepath.Base(remotePath)), nil
 }
 
-func (c RsyncCopier) CopyTo(server, localFile, remoteDir string) error {
+func (c RsyncCopier) CopyTo(server, localFile, remoteDir string, progressFunc func(line string)) error {
 	tmp := filepath.Base(localFile) + ".tmp"
 
-	if err := c.Run(
+	cmd := c.Run(
 		"rsync",
 		"-a",
+		"--info=progress2",
 		localFile,
 		server+":"+remoteDir+"/"+tmp,
-	).Run(); err != nil {
-		return err
+	)
+
+	if progressFunc != nil {
+		// Capture stdout and stderr to parse progress
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			return fmt.Errorf("failed to create stdout pipe: %w", err)
+		}
+		stderr, err := cmd.StderrPipe()
+		if err != nil {
+			return fmt.Errorf("failed to create stderr pipe: %w", err)
+		}
+
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+
+		// Read both pipes in goroutines
+		done := make(chan struct{}, 2)
+		readPipe := func(r io.Reader) {
+			defer func() { done <- struct{}{} }()
+			scanner := newScanner(r)
+			for scanner.Scan() {
+				progressFunc(scanner.Text())
+			}
+		}
+
+		go readPipe(stdout)
+		go readPipe(stderr)
+
+		err = cmd.Wait()
+		<-done
+		<-done
+
+		if err != nil {
+			return err
+		}
+	} else {
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+
+		if err := cmd.Run(); err != nil {
+			return err
+		}
 	}
 
 	return c.Run(
@@ -79,32 +207,108 @@ type ScpCopier struct {
 	Run runner.Runner
 }
 
-func (c ScpCopier) CopyFrom(server, remotePath, localDir string) (string, error) {
+func (c ScpCopier) CopyFrom(server, remotePath, localDir string, progressFunc func(line string)) (string, error) {
 	cmd := c.Run(
 		"scp",
 		server+":"+remotePath,
 		localDir,
 	)
 
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
+	if progressFunc != nil {
+		// Capture stdout and stderr
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			return "", fmt.Errorf("failed to create stdout pipe: %w", err)
+		}
+		stderr, err := cmd.StderrPipe()
+		if err != nil {
+			return "", fmt.Errorf("failed to create stderr pipe: %w", err)
+		}
 
-	if err := cmd.Run(); err != nil {
-		return "", err
+		if err := cmd.Start(); err != nil {
+			return "", err
+		}
+
+		// Read both pipes in goroutines
+		done := make(chan struct{}, 2)
+		readPipe := func(r io.Reader) {
+			defer func() { done <- struct{}{} }()
+			scanner := newScanner(r)
+			for scanner.Scan() {
+				progressFunc(scanner.Text())
+			}
+		}
+
+		go readPipe(stdout)
+		go readPipe(stderr)
+
+		err = cmd.Wait()
+		<-done
+		<-done
+
+		if err != nil {
+			return "", err
+		}
+	} else {
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+
+		if err := cmd.Run(); err != nil {
+			return "", err
+		}
 	}
 
 	return filepath.Join(localDir, filepath.Base(remotePath)), nil
 }
 
-func (c ScpCopier) CopyTo(server, localFile, remoteDir string) error {
+func (c ScpCopier) CopyTo(server, localFile, remoteDir string, progressFunc func(line string)) error {
 	tmp := filepath.Base(localFile) + ".tmp"
 
-	if err := c.Run(
+	cmd := c.Run(
 		"scp",
 		localFile,
 		server+":"+remoteDir+"/"+tmp,
-	).Run(); err != nil {
-		return err
+	)
+
+	if progressFunc != nil {
+		// Capture stdout and stderr
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			return fmt.Errorf("failed to create stdout pipe: %w", err)
+		}
+		stderr, err := cmd.StderrPipe()
+		if err != nil {
+			return fmt.Errorf("failed to create stderr pipe: %w", err)
+		}
+
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+
+		// Read both pipes in goroutines
+		done := make(chan struct{}, 2)
+		readPipe := func(r io.Reader) {
+			defer func() { done <- struct{}{} }()
+			scanner := newScanner(r)
+			for scanner.Scan() {
+				progressFunc(scanner.Text())
+			}
+		}
+
+		go readPipe(stdout)
+		go readPipe(stderr)
+
+		err = cmd.Wait()
+		<-done
+		<-done
+
+		if err != nil {
+			return err
+		}
+	} else {
+		if err := cmd.Run(); err != nil {
+			return err
+		}
 	}
 
 	return c.Run(

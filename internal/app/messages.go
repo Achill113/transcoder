@@ -1,6 +1,10 @@
 package app
 
-import "github.com/Achill113/transcoder/internal/core"
+import (
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/Achill113/transcoder/internal/core"
+)
 
 // ProcessingPhase represents the current phase of file processing
 type ProcessingPhase int
@@ -48,19 +52,22 @@ type SelectionCompleteMsg struct {
 
 // PhaseChangeMsg is sent when processing moves to a new phase
 type PhaseChangeMsg struct {
-	Phase ProcessingPhase
+	Phase      ProcessingPhase
+	ContinueCmd func() tea.Msg
 }
 
 // CopyProgressMsg is sent during file copy operations
 type CopyProgressMsg struct {
-	Line    string
-	Percent float64
+	Line        string
+	Percent     float64
+	ContinueCmd func() tea.Msg
 }
 
 // TranscodeProgressMsg is sent during transcoding
 type TranscodeProgressMsg struct {
-	Line    string
-	Percent float64
+	Line        string
+	Percent     float64
+	ContinueCmd func() tea.Msg
 }
 
 // FileCompleteMsg is sent when a file finishes processing

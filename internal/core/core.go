@@ -2,8 +2,11 @@ package core
 
 import (
 	"bufio"
+	"context"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -24,6 +27,7 @@ func logf(format string, args ...any) {
 }
 
 func Run(
+	ctx context.Context,
 	server string,
 	remoteRoot string,
 	localStage string,
@@ -48,7 +52,7 @@ func Run(
 	for i, f := range files {
 		logf("(%d/%d) Starting: %s", i+1, len(files), f.Path)
 
-		localInput, err := copier.CopyFrom(server, f.Path, localStage)
+		localInput, err := copier.CopyFrom(server, f.Path, localStage, nil)
 		if err != nil {
 			return err
 		}
@@ -58,13 +62,13 @@ func Run(
 		localOutput := strings.TrimSuffix(localInput, ".mkv") + "_h265.mkv"
 
 		logf("(%d/%d) Transcoding…", i+1, len(files))
-		if err := Transcode(localInput, localOutput, run); err != nil {
+		if err := Transcode(ctx, localInput, localOutput, run, nil); err != nil {
 			return err
 		}
 
 		logf("(%d/%d) Transcode complete", i+1, len(files))
 
-		if err := copier.CopyTo(server, localOutput, filepath.Dir(f.Path)); err != nil {
+		if err := copier.CopyTo(server, localOutput, filepath.Dir(f.Path), nil); err != nil {
 			return err
 		}
 
@@ -135,20 +139,72 @@ func DiscoverRemote(server, root string, minSizeGb int64, run runner.Runner) ([]
 	return files, scanner.Err()
 }
 
-func Transcode(input, output string, run runner.Runner) error {
-	cmd := run(
+func Transcode(ctx context.Context, input, output string, run runner.Runner, progressFunc func(line string)) error {
+	// Create command with context for cancellation support
+	cmd := exec.CommandContext(ctx,
 		"HandBrakeCLI",
 		"-i", input,
 		"-o", output,
 		"--preset", preset,
 	)
 
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
+	// Discard stdout but capture stderr for progress
+	cmd.Stdout = io.Discard
 
-	logf("HandBrake started for %s", filepath.Base(input))
+	// Capture stderr to parse progress
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return fmt.Errorf("failed to create stderr pipe: %w", err)
+	}
 
-	if err := cmd.Run(); err != nil {
+	// Start the command
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+
+	// Read stderr in a goroutine and send progress updates
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		scanner := bufio.NewScanner(stderr)
+		// Custom split function to handle both \n and \r
+		scanner.Split(func(data []byte, atEOF bool) (advance int, token []byte, err error) {
+			if atEOF && len(data) == 0 {
+				return 0, nil, nil
+			}
+			// Look for \r or \n
+			if i := indexOfByte(data, '\n'); i >= 0 {
+				// Found newline
+				return i + 1, dropCRByte(data[0:i]), nil
+			}
+			if i := indexOfByte(data, '\r'); i >= 0 {
+				// Found carriage return
+				// Check if next char is \n (CRLF)
+				if i+1 < len(data) && data[i+1] == '\n' {
+					return i + 2, data[0:i], nil
+				}
+				return i + 1, data[0:i], nil
+			}
+			// If at EOF, return what we have
+			if atEOF {
+				return len(data), dropCRByte(data), nil
+			}
+			// Request more data
+			return 0, nil, nil
+		})
+		for scanner.Scan() {
+			line := scanner.Text()
+			if progressFunc != nil {
+				progressFunc(line)
+			}
+		}
+	}()
+
+	// Wait for command to complete
+	err = cmd.Wait()
+	<-done // Wait for stderr reading to finish
+
+	if err != nil {
 		_ = os.Remove(output)
 		return err
 	}
@@ -164,4 +220,20 @@ func MakeOutputPath(input string) string {
 // RemoveOriginalFromServer removes the original file from the remote server
 func RemoveOriginalFromServer(server, remotePath string, run runner.Runner) error {
 	return run("ssh", server, "sh", "-c", fmt.Sprintf("rm -f %q", remotePath)).Run()
+}
+
+func indexOfByte(data []byte, char byte) int {
+	for i, b := range data {
+		if b == char {
+			return i
+		}
+	}
+	return -1
+}
+
+func dropCRByte(data []byte) []byte {
+	if len(data) > 0 && data[len(data)-1] == '\r' {
+		return data[0 : len(data)-1]
+	}
+	return data
 }
