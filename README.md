@@ -4,6 +4,8 @@
 
 A Terminal User Interface (TUI) application for transcoding video files on remote servers. Built with [Bubble Tea](https://github.com/charmbracelet/bubbletea), this tool provides an interactive way to discover, select, and transcode MKV files to H.265 format.
 
+<img width="1901" height="1030" alt="image" src="https://github.com/user-attachments/assets/edf211f5-e95d-48eb-9ae2-86e10aa45933" />
+
 ## Features
 
 - **Interactive TUI**: Beautiful terminal interface with real-time progress tracking
