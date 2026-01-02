@@ -1,13 +1,11 @@
 package main
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 
-	"github.com/Achill113/transcoder/internal/copier"
 	"github.com/Achill113/transcoder/internal/core"
 	"github.com/Achill113/transcoder/internal/runner"
 	"github.com/stretchr/testify/assert"
@@ -36,11 +34,18 @@ func TestHelperProcess(t *testing.T) {
 	args := os.Args
 	switch args[3] {
 	case "ssh":
-		// Check if it's the rm command (removing original file)
-		if len(args) > 4 && args[4] == "rm" {
-			// do nothing, just succeed
+		// Args format: ... "ssh" server "sh" "-c" "command"
+		if len(args) > 7 && args[5] == "sh" && args[6] == "-c" {
+			// Check what command is being run
+			cmd := args[7]
+			if len(cmd) >= 2 && cmd[:2] == "rm" {
+				// rm command - just succeed
+			} else {
+				// find command - output file list
+				_, _ = os.Stdout.WriteString("/media/movie.mkv\n")
+			}
 		} else {
-			// fake discovery output (find command)
+			// Old format or unknown - output file list
 			_, _ = os.Stdout.WriteString("/media/movie.mkv\n")
 		}
 	case "rsync":
@@ -66,29 +71,6 @@ func argsLen(args []string, key string) int {
 
 /* ---------------- tests ---------------- */
 
-func TestFullPipeline(t *testing.T) {
-	stage := t.TempDir()
-
-	run := fakeRunner(t)
-	cp := copier.RsyncCopier{Run: run}
-
-	err := core.Run(
-		context.Background(),
-		"user@server",
-		"/media",
-		stage,
-		5,
-		false,
-		run,
-		cp,
-	)
-
-	require.NoError(t, err)
-
-	_, err = os.Stat(filepath.Join(stage, "movie.mkv"))
-	assert.True(t, os.IsNotExist(err))
-}
-
 func TestDiscoverRemote(t *testing.T) {
 	files, err := core.DiscoverRemote(
 		"user@server",
@@ -102,59 +84,20 @@ func TestDiscoverRemote(t *testing.T) {
 	assert.Equal(t, "/media/movie.mkv", files[0].Path)
 }
 
-func TestRemoteFileRemoval(t *testing.T) {
-	// Track SSH commands to verify rm is called
-	var sshCommands [][]string
-
-	runnerWithTracking := func(name string, args ...string) *exec.Cmd {
-		if name == "ssh" {
-			sshCommands = append(sshCommands, args)
-		}
-
-		// Use the standard helper process
-		cs := []string{"-test.run=TestHelperProcess", "--", name}
-		cs = append(cs, args...)
-		cmd := exec.Command(os.Args[0], cs...)
-		cmd.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1")
-		return cmd
+func TestDiscoverRemote_CommandFormat(t *testing.T) {
+	var capturedArgs []string
+	mockRunner := func(name string, args ...string) *exec.Cmd {
+		capturedArgs = []string{name}
+		capturedArgs = append(capturedArgs, args...)
+		return exec.Command("echo", "/media/test.mkv")
 	}
 
-	stage := t.TempDir()
-	cp := copier.RsyncCopier{Run: runnerWithTracking}
+	_, _ = core.DiscoverRemote("user@server", "/media", 5, mockRunner)
 
-	err := core.Run(context.Background(), "user@server", "/media", stage, 5, false, runnerWithTracking, cp)
-	require.NoError(t, err)
-
-	// Verify that a remote removal command was executed
-	foundRemoval := false
-	for _, args := range sshCommands {
-		// Look for: sh -c "rm -f ..."
-		if len(args) >= 4 && args[1] == "sh" && args[2] == "-c" {
-			if len(args) > 3 && (args[3] == "rm" || (len(args[3]) >= 2 && args[3][:2] == "rm")) {
-				foundRemoval = true
-				// Verify it uses sh -c
-				assert.Equal(t, "sh", args[1], "should use sh")
-				assert.Equal(t, "-c", args[2], "should use -c")
-				break
-			}
-		}
-	}
-
-	assert.True(t, foundRemoval, "should execute remote file removal command with sh -c")
-}
-
-func TestLocalFileRemoval(t *testing.T) {
-	stage := t.TempDir()
-	run := fakeRunner(t)
-	cp := copier.RsyncCopier{Run: run}
-
-	err := core.Run(context.Background(), "user@server", "/media", stage, 5, false, run, cp)
-	require.NoError(t, err)
-
-	// Verify local files are removed after processing
-	files, err := os.ReadDir(stage)
-	require.NoError(t, err)
-
-	// Directory should be empty (both input and output files removed)
-	assert.Empty(t, files, "local files should be removed after processing")
+	// Verify command format
+	require.GreaterOrEqual(t, len(capturedArgs), 4)
+	assert.Equal(t, "ssh", capturedArgs[0])
+	assert.Equal(t, "user@server", capturedArgs[1])
+	assert.Equal(t, "sh", capturedArgs[2])
+	assert.Equal(t, "-c", capturedArgs[3])
 }

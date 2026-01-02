@@ -2,7 +2,6 @@ package core
 
 import (
 	"os/exec"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -20,19 +19,19 @@ func TestRemoveOriginalFromServer(t *testing.T) {
 			name:       "simple path",
 			server:     "user@server",
 			remotePath: "/media/file.mkv",
-			wantArgs:   []string{"ssh", "user@server", "sh", "-c", `rm -f "/media/file.mkv"`},
+			wantArgs:   []string{"ssh", "user@server", "rm", "-f", "--", "/media/file.mkv"},
 		},
 		{
 			name:       "path with spaces",
 			server:     "user@server",
 			remotePath: "/media/my file.mkv",
-			wantArgs:   []string{"ssh", "user@server", "sh", "-c", `rm -f "/media/my file.mkv"`},
+			wantArgs:   []string{"ssh", "user@server", "rm", "-f", "--", "/media/my\\ file.mkv"},
 		},
 		{
-			name:       "path with special characters",
+			name:       "path with parentheses",
 			server:     "user@server",
-			remotePath: "/media/file's movie.mkv",
-			wantArgs:   []string{"ssh", "user@server", "sh", "-c", `rm -f "/media/file's movie.mkv"`},
+			remotePath: "/media/show (2020).mkv",
+			wantArgs:   []string{"ssh", "user@server", "rm", "-f", "--", "/media/show\\ \\(2020\\).mkv"},
 		},
 	}
 
@@ -50,32 +49,8 @@ func TestRemoveOriginalFromServer(t *testing.T) {
 			require.NoError(t, err)
 
 			assert.Equal(t, tt.wantArgs, capturedArgs, "command args should match expected")
-
-			// Verify that sh -c is used
-			assert.Contains(t, capturedArgs, "sh", "should use sh")
-			assert.Contains(t, capturedArgs, "-c", "should use -c flag")
 		})
 	}
-}
-
-func TestRemoveOriginalFromServer_UsesShellCommand(t *testing.T) {
-	// This test ensures we're using 'sh -c' which is critical for proper quoting
-	var capturedArgs []string
-	mockRunner := func(name string, args ...string) *exec.Cmd {
-		capturedArgs = []string{name}
-		capturedArgs = append(capturedArgs, args...)
-		return exec.Command("true")
-	}
-
-	_ = RemoveOriginalFromServer("server", "/path/to/file.mkv", mockRunner)
-
-	// Verify the command structure
-	require.GreaterOrEqual(t, len(capturedArgs), 5, "should have at least 5 arguments")
-	assert.Equal(t, "ssh", capturedArgs[0], "should use ssh")
-	assert.Equal(t, "server", capturedArgs[1], "should specify server")
-	assert.Equal(t, "sh", capturedArgs[2], "should use sh")
-	assert.Equal(t, "-c", capturedArgs[3], "should use -c flag")
-	assert.True(t, strings.HasPrefix(capturedArgs[4], "rm -f"), "should execute rm -f command")
 }
 
 func TestMakeOutputPath(t *testing.T) {
@@ -94,4 +69,45 @@ func TestMakeOutputPath(t *testing.T) {
 			assert.Equal(t, tt.expected, result)
 		})
 	}
+}
+
+func TestDiscoverRemote_NoFiles(t *testing.T) {
+	mockRunner := func(name string, args ...string) *exec.Cmd {
+		// Return a command that outputs nothing
+		cmd := exec.Command("true")
+		return cmd
+	}
+
+	files, err := DiscoverRemote("server", "/media", 5, mockRunner)
+	require.NoError(t, err)
+	assert.Empty(t, files, "should find no files")
+}
+
+func TestDiscoverRemote_MultipleFiles(t *testing.T) {
+	mockRunner := func(name string, args ...string) *exec.Cmd {
+		// Create a command that outputs multiple file paths
+		cmd := exec.Command("echo", "/media/file1.mkv\n/media/file2.mkv\n/media/dir/file3.mkv")
+		return cmd
+	}
+
+	files, err := DiscoverRemote("server", "/media", 5, mockRunner)
+	require.NoError(t, err)
+	require.Len(t, files, 3, "should find 3 files")
+	assert.Equal(t, "/media/file1.mkv", files[0].Path)
+	assert.Equal(t, "/media/file2.mkv", files[1].Path)
+	assert.Equal(t, "/media/dir/file3.mkv", files[2].Path)
+}
+
+func TestDiscoverRemote_IgnoresInvalidPaths(t *testing.T) {
+	mockRunner := func(name string, args ...string) *exec.Cmd {
+		// Output with some invalid paths (not starting with /)
+		cmd := exec.Command("echo", "/media/valid.mkv\nrelative/path.mkv\n\n/another/valid.mkv")
+		return cmd
+	}
+
+	files, err := DiscoverRemote("server", "/media", 5, mockRunner)
+	require.NoError(t, err)
+	require.Len(t, files, 2, "should only include valid absolute paths")
+	assert.Equal(t, "/media/valid.mkv", files[0].Path)
+	assert.Equal(t, "/another/valid.mkv", files[1].Path)
 }
