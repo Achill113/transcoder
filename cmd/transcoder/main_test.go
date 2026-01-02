@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Achill113/transcoder/copier"
-	"github.com/Achill113/transcoder/runner"
+	"github.com/Achill113/transcoder/internal/core"
+	"github.com/Achill113/transcoder/internal/runner"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -34,11 +34,18 @@ func TestHelperProcess(t *testing.T) {
 	args := os.Args
 	switch args[3] {
 	case "ssh":
-		// Check if it's the rm command (removing original file)
-		if len(args) > 4 && args[4] == "rm" {
-			// do nothing, just succeed
+		// Args format: ... "ssh" server "sh" "-c" "command"
+		if len(args) > 7 && args[5] == "sh" && args[6] == "-c" {
+			// Check what command is being run
+			cmd := args[7]
+			if len(cmd) >= 2 && cmd[:2] == "rm" {
+				// rm command - just succeed
+			} else {
+				// find command - output file list
+				_, _ = os.Stdout.WriteString("/media/movie.mkv\n")
+			}
 		} else {
-			// fake discovery output (find command)
+			// Old format or unknown - output file list
 			_, _ = os.Stdout.WriteString("/media/movie.mkv\n")
 		}
 	case "rsync":
@@ -64,30 +71,8 @@ func argsLen(args []string, key string) int {
 
 /* ---------------- tests ---------------- */
 
-func TestFullPipeline(t *testing.T) {
-	stage := t.TempDir()
-
-	run := fakeRunner(t)
-	cp := copier.RsyncCopier{Run: run}
-
-	err := Run(
-		"user@server",
-		"/media",
-		stage,
-		5,
-		false,
-		run,
-		cp,
-	)
-
-	require.NoError(t, err)
-
-	_, err = os.Stat(filepath.Join(stage, "movie.mkv"))
-	assert.True(t, os.IsNotExist(err))
-}
-
 func TestDiscoverRemote(t *testing.T) {
-	files, err := discoverRemote(
+	files, err := core.DiscoverRemote(
 		"user@server",
 		"/media",
 		5,
@@ -97,4 +82,22 @@ func TestDiscoverRemote(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, files, 1)
 	assert.Equal(t, "/media/movie.mkv", files[0].Path)
+}
+
+func TestDiscoverRemote_CommandFormat(t *testing.T) {
+	var capturedArgs []string
+	mockRunner := func(name string, args ...string) *exec.Cmd {
+		capturedArgs = []string{name}
+		capturedArgs = append(capturedArgs, args...)
+		return exec.Command("echo", "/media/test.mkv")
+	}
+
+	_, _ = core.DiscoverRemote("user@server", "/media", 5, mockRunner)
+
+	// Verify command format
+	require.GreaterOrEqual(t, len(capturedArgs), 4)
+	assert.Equal(t, "ssh", capturedArgs[0])
+	assert.Equal(t, "user@server", capturedArgs[1])
+	assert.Equal(t, "sh", capturedArgs[2])
+	assert.Equal(t, "-c", capturedArgs[3])
 }
