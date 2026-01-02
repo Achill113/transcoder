@@ -67,6 +67,9 @@ type CopyProgressMsg struct {
 type TranscodeProgressMsg struct {
 	Line        string
 	Percent     float64
+	FPS         float64
+	AvgFPS      float64
+	ETA         string
 	ContinueCmd func() tea.Msg
 }
 

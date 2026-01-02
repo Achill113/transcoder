@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -72,6 +73,7 @@ func TestFullPipeline(t *testing.T) {
 	cp := copier.RsyncCopier{Run: run}
 
 	err := core.Run(
+		context.Background(),
 		"user@server",
 		"/media",
 		stage,
@@ -120,7 +122,7 @@ func TestRemoteFileRemoval(t *testing.T) {
 	stage := t.TempDir()
 	cp := copier.RsyncCopier{Run: runnerWithTracking}
 
-	err := core.Run("user@server", "/media", stage, 5, false, runnerWithTracking, cp)
+	err := core.Run(context.Background(), "user@server", "/media", stage, 5, false, runnerWithTracking, cp)
 	require.NoError(t, err)
 
 	// Verify that a remote removal command was executed
@@ -146,7 +148,7 @@ func TestLocalFileRemoval(t *testing.T) {
 	run := fakeRunner(t)
 	cp := copier.RsyncCopier{Run: run}
 
-	err := core.Run("user@server", "/media", stage, 5, false, run, cp)
+	err := core.Run(context.Background(), "user@server", "/media", stage, 5, false, run, cp)
 	require.NoError(t, err)
 
 	// Verify local files are removed after processing

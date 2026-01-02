@@ -72,33 +72,51 @@ func (m SelectionModel) Update(msg tea.Msg) (SelectionModel, tea.Cmd) {
 		case "up", "k":
 			if m.cursor > 0 {
 				m.cursor--
+
+				m.ensureCursorVisible()
 				m.viewport.SetContent(m.renderFileList())
+				return m, nil
 			}
 
 		case "down", "j":
 			if m.cursor < len(m.files)-1 {
 				m.cursor++
+
+				m.ensureCursorVisible()
 				m.viewport.SetContent(m.renderFileList())
+				return m, nil
 			}
 
 		case " ":
 			// Toggle selection
 			m.selected[m.cursor] = !m.selected[m.cursor]
+
+			y := m.viewport.YOffset
 			m.viewport.SetContent(m.renderFileList())
+			m.viewport.SetYOffset(y)
+			return m, nil
 
 		case "a":
 			// Select all
 			for i := range m.files {
 				m.selected[i] = true
 			}
+
+			y := m.viewport.YOffset
 			m.viewport.SetContent(m.renderFileList())
+			m.viewport.SetYOffset(y)
+			return m, nil
 
 		case "n":
 			// Select none
 			for i := range m.files {
 				m.selected[i] = false
 			}
+
+			y := m.viewport.YOffset
 			m.viewport.SetContent(m.renderFileList())
+			m.viewport.SetYOffset(y)
+			return m, nil
 
 		case "enter":
 			// Submit selection
@@ -167,5 +185,16 @@ func (m SelectionModel) submit() tea.Cmd {
 		return SelectionCompleteMsg{
 			SelectedFiles: selectedFiles,
 		}
+	}
+}
+
+func (m *SelectionModel) ensureCursorVisible() {
+	top := m.viewport.YOffset
+	bottom := top + m.viewport.Height - 1
+
+	if m.cursor < top {
+		m.viewport.SetYOffset(m.cursor)
+	} else if m.cursor > bottom {
+		m.viewport.SetYOffset(m.cursor - (m.viewport.Height - 1))
 	}
 }

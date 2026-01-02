@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/Achill113/transcoder/internal/runner"
 )
@@ -56,6 +57,13 @@ func dropCR(data []byte) []byte {
 		return data[0 : len(data)-1]
 	}
 	return data
+}
+
+// shellEscape escapes a string for safe use in a shell command.
+// It wraps the string in single quotes and escapes any single quotes within.
+func shellEscape(s string) string {
+	// Replace each single quote with '\'' (close quote, escaped quote, open quote)
+	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
 }
 
 type Copier interface {
@@ -138,14 +146,14 @@ func (c RsyncCopier) CopyFrom(server, remotePath, localDir string, progressFunc 
 }
 
 func (c RsyncCopier) CopyTo(server, localFile, remoteDir string, progressFunc func(line string)) error {
-	tmp := filepath.Base(localFile) + ".tmp"
+	// tmp := filepath.Base(localFile) + ".tmp"
 
 	cmd := c.Run(
 		"rsync",
 		"-a",
 		"--info=progress2",
 		localFile,
-		server+":"+remoteDir+"/"+tmp,
+		server+":"+remoteDir+"/"+filepath.Base(localFile),
 	)
 
 	if progressFunc != nil {
@@ -192,15 +200,7 @@ func (c RsyncCopier) CopyTo(server, localFile, remoteDir string, progressFunc fu
 		}
 	}
 
-	return c.Run(
-		"ssh",
-		server,
-		"sh", "-c",
-		fmt.Sprintf("mv %q %q",
-			remoteDir+"/"+tmp,
-			remoteDir+"/"+filepath.Base(localFile),
-		),
-	).Run()
+	return nil
 }
 
 type ScpCopier struct {
@@ -262,12 +262,10 @@ func (c ScpCopier) CopyFrom(server, remotePath, localDir string, progressFunc fu
 }
 
 func (c ScpCopier) CopyTo(server, localFile, remoteDir string, progressFunc func(line string)) error {
-	tmp := filepath.Base(localFile) + ".tmp"
-
 	cmd := c.Run(
 		"scp",
 		localFile,
-		server+":"+remoteDir+"/"+tmp,
+		server+":"+remoteDir+"/"+filepath.Base(localFile),
 	)
 
 	if progressFunc != nil {
@@ -311,13 +309,5 @@ func (c ScpCopier) CopyTo(server, localFile, remoteDir string, progressFunc func
 		}
 	}
 
-	return c.Run(
-		"ssh",
-		server,
-		"sh", "-c",
-		fmt.Sprintf("mv %q %q",
-			remoteDir+"/"+tmp,
-			remoteDir+"/"+filepath.Base(localFile),
-		),
-	).Run()
+	return nil
 }

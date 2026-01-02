@@ -219,7 +219,7 @@ func MakeOutputPath(input string) string {
 
 // RemoveOriginalFromServer removes the original file from the remote server
 func RemoveOriginalFromServer(server, remotePath string, run runner.Runner) error {
-	return run("ssh", server, "sh", "-c", fmt.Sprintf("rm -f %q", remotePath)).Run()
+	return run("ssh", server, "sh", "-c", `rm -f -- "$1"`, "sh", remotePath).Run()
 }
 
 func indexOfByte(data []byte, char byte) int {

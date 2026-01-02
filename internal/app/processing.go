@@ -155,7 +155,28 @@ func (m ProcessingModel) Update(msg tea.Msg) (ProcessingModel, tea.Cmd) {
 			m.currentPercent = msg.Percent / 100.0
 		}
 		if msg.Line != "" {
-			m.addLog(msg.Line)
+			// Build enhanced log line with progress details
+			logLine := msg.Line
+			var progressInfo []string
+
+			if msg.Percent > 0 {
+				progressInfo = append(progressInfo, fmt.Sprintf("%.2f%%", msg.Percent))
+			}
+			if msg.FPS > 0 {
+				progressInfo = append(progressInfo, fmt.Sprintf("%.2f fps", msg.FPS))
+			}
+			if msg.AvgFPS > 0 {
+				progressInfo = append(progressInfo, fmt.Sprintf("avg %.2f fps", msg.AvgFPS))
+			}
+			if msg.ETA != "" {
+				progressInfo = append(progressInfo, fmt.Sprintf("ETA %s", msg.ETA))
+			}
+
+			if len(progressInfo) > 0 {
+				logLine = fmt.Sprintf("%s  [%s]", msg.Line, strings.Join(progressInfo, ", "))
+			}
+
+			m.addLog(logLine)
 			m.updateLogView()
 		}
 		if msg.ContinueCmd != nil {
@@ -350,12 +371,18 @@ func (m ProcessingModel) processFile() tea.Cmd {
 		msgChan <- PhaseChangeMsg{Phase: PhaseTranscode}
 		localOutput := core.MakeOutputPath(localInput)
 
+		// Create progress tracker for HandBrake frame-based progress
+		progressTracker := NewHandBrakeProgressTracker()
+
 		if err := core.Transcode(m.ctx, localInput, localOutput, m.runner, func(line string) {
-			percent, ok := ParseHandBrakeProgress(line)
-			if !ok {
-				percent = 0
+			details := progressTracker.ParseProgressDetails(line)
+			msgChan <- TranscodeProgressMsg{
+				Line:    line,
+				Percent: details.Percent,
+				FPS:     details.FPS,
+				AvgFPS:  details.AvgFPS,
+				ETA:     details.ETA,
 			}
-			msgChan <- TranscodeProgressMsg{Line: line, Percent: percent}
 		}); err != nil {
 			_ = os.Remove(localOutput)
 			msgChan <- FileCompleteMsg{
