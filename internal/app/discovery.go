@@ -61,8 +61,10 @@ func (m DiscoveryModel) Update(msg tea.Msg) (DiscoveryModel, tea.Cmd) {
 		return m, cmd
 
 	case FilesDiscoveredMsg:
-		// Pass the message up to the app model
-		return m, nil
+		// Store error if present so View() can display it
+		if msg.Err != nil {
+			m.err = msg.Err
+		}
 	}
 
 	return m, nil
@@ -94,9 +96,15 @@ func (m DiscoveryModel) discover() tea.Cmd {
 			}
 		}
 
-		return FilesDiscoveredMsg{
+		msg := FilesDiscoveredMsg{
 			Files: files,
 			Err:   nil,
 		}
+
+		if len(files) == 0 {
+			msg.Err = fmt.Errorf("no files found matching criteria")
+		}
+
+		return msg
 	}
 }

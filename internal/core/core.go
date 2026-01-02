@@ -128,7 +128,6 @@ func DiscoverRemote(server, root string, minSizeGb int64, run runner.Runner) ([]
 		}
 
 		if !strings.HasPrefix(path, "/") {
-			logf("Skipping non-path output: %q", path)
 			continue
 		}
 

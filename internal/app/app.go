@@ -90,16 +90,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(cmds...)
 
 	case FilesDiscoveredMsg:
+		// Update discovery model first so it can store the error
+		var cmd tea.Cmd
+		m.discoveryModel, cmd = m.discoveryModel.Update(msg)
+
 		if msg.Err != nil {
-			// Show error and return to config
-			// For now, just quit
-			return m, tea.Quit
+			// Error is displayed by discovery model, stay on that screen
+			// User can press Esc to quit
+			return m, cmd
 		}
 
-		if len(msg.Files) == 0 {
-			// No files found, quit
-			return m, tea.Quit
-		}
+		// if len(msg.Files) == 0 {
+		// 	// No files found, quit
+		// 	return m, tea.Quit
+		// }
 
 		// Transition to selection
 		m.screen = ScreenSelection
