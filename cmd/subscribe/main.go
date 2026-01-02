@@ -12,6 +12,7 @@ import (
 
 	"github.com/Achill113/transcoder/internal/copier"
 	"github.com/Achill113/transcoder/internal/core"
+	"github.com/joho/godotenv"
 	amqp "github.com/rabbitmq/amqp091-go"
 )
 
@@ -87,6 +88,9 @@ func processJob(job VideoTranscodeJob, server, stageDir string, cp copier.Copier
 }
 
 func main() {
+	// Load .env file if it exists (ignore error if file doesn't exist)
+	_ = godotenv.Load()
+
 	// Get configuration from environment
 	queueUrl := os.Getenv("QUEUE_URL")
 	if queueUrl == "" {
