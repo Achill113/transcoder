@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -149,13 +148,18 @@ func Transcode(ctx context.Context, input, output string, run runner.Runner, pro
 	)
 
 	// Discard stdout but capture stderr for progress
-	cmd.Stdout = io.Discard
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("failed to create stdout pipe: %w", err)
+	}
+
+	// cmd.Stdout = io.Discard
 
 	// Capture stderr to parse progress
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return fmt.Errorf("failed to create stderr pipe: %w", err)
-	}
+	// stderr, err := cmd.StderrPipe()
+	// if err != nil {
+	// 	return fmt.Errorf("failed to create stderr pipe: %w", err)
+	// }
 
 	// Start the command
 	if err := cmd.Start(); err != nil {
@@ -166,9 +170,10 @@ func Transcode(ctx context.Context, input, output string, run runner.Runner, pro
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		scanner := bufio.NewScanner(stderr)
+		stdOutScanner := bufio.NewScanner(stdout)
+
 		// Custom split function to handle both \n and \r
-		scanner.Split(func(data []byte, atEOF bool) (advance int, token []byte, err error) {
+		stdOutScanner.Split(func(data []byte, atEOF bool) (advance int, token []byte, err error) {
 			if atEOF && len(data) == 0 {
 				return 0, nil, nil
 			}
@@ -192,12 +197,47 @@ func Transcode(ctx context.Context, input, output string, run runner.Runner, pro
 			// Request more data
 			return 0, nil, nil
 		})
-		for scanner.Scan() {
-			line := scanner.Text()
+
+		for stdOutScanner.Scan() {
+			line := stdOutScanner.Text()
 			if progressFunc != nil {
 				progressFunc(line)
 			}
 		}
+
+		// scanner := bufio.NewScanner(stderr)
+		// // Custom split function to handle both \n and \r
+		// scanner.Split(func(data []byte, atEOF bool) (advance int, token []byte, err error) {
+		// 	if atEOF && len(data) == 0 {
+		// 		return 0, nil, nil
+		// 	}
+		// 	// Look for \r or \n
+		// 	if i := indexOfByte(data, '\n'); i >= 0 {
+		// 		// Found newline
+		// 		return i + 1, dropCRByte(data[0:i]), nil
+		// 	}
+		// 	if i := indexOfByte(data, '\r'); i >= 0 {
+		// 		// Found carriage return
+		// 		// Check if next char is \n (CRLF)
+		// 		if i+1 < len(data) && data[i+1] == '\n' {
+		// 			return i + 2, data[0:i], nil
+		// 		}
+		// 		return i + 1, data[0:i], nil
+		// 	}
+		// 	// If at EOF, return what we have
+		// 	if atEOF {
+		// 		return len(data), dropCRByte(data), nil
+		// 	}
+		// 	// Request more data
+		// 	return 0, nil, nil
+		// })
+
+		// for scanner.Scan() {
+		// 	line := scanner.Text()
+		// 	if progressFunc != nil {
+		// 		progressFunc(line)
+		// 	}
+		// }
 	}()
 
 	// Wait for command to complete
@@ -219,7 +259,11 @@ func MakeOutputPath(input string) string {
 
 // RemoveOriginalFromServer removes the original file from the remote server
 func RemoveOriginalFromServer(server, remotePath string, run runner.Runner) error {
-	return run("ssh", server, "sh", "-c", `rm -f -- "$1"`, "sh", remotePath).Run()
+	safePath := strings.ReplaceAll(remotePath, "(", `\(`)
+	safePath = strings.ReplaceAll(safePath, ")", `\)`)
+	safePath = strings.ReplaceAll(safePath, " ", `\ `)
+
+	return run("ssh", server, "rm", "-f", "--", safePath).Run()
 }
 
 func indexOfByte(data []byte, char byte) int {
