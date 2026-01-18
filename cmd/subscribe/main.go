@@ -189,9 +189,9 @@ func main() {
 
 	preset := os.Getenv("PRESET")
 	if preset == "" {
-		preset = "H.265 VCN 1080p (default)"
+		preset = "H.265 VCN 1080p"
 	}
-	logf("Preset: %s", preset)
+	logf("Preset: %s", preset)  // Note: actual preset is determined by core.getPreset()
 
 	forever := make(chan bool)
 
