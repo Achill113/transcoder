@@ -14,10 +14,17 @@ import (
 	"github.com/Achill113/transcoder/internal/runner"
 )
 
-const preset = "H.265 VCN 1080p"
+const defaultPreset = "H.265 VCN 1080p"
 
 type RemoteFile struct {
 	Path string
+}
+
+func getPreset() string {
+	if preset := os.Getenv("PRESET"); preset != "" {
+		return preset
+	}
+	return defaultPreset
 }
 
 func logf(format string, args ...any) {
@@ -143,7 +150,7 @@ func Transcode(ctx context.Context, input, output string, run runner.Runner, pro
 		"HandBrakeCLI",
 		"-i", input,
 		"-o", output,
-		"--preset", preset,
+		"--preset", getPreset(),
 	)
 
 	// Discard stdout but capture stderr for progress

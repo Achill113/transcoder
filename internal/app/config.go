@@ -44,6 +44,10 @@ func NewConfigModel() ConfigModel {
 	m.inputs[serverInput].Width = 50
 	m.inputs[serverInput].Prompt = "Server: "
 	m.inputs[serverInput].PromptStyle = focusedStyle
+	// Prepopulate from environment variable if set
+	if server := os.Getenv("SERVER"); server != "" {
+		m.inputs[serverInput].SetValue(server)
+	}
 
 	// Path input
 	m.inputs[pathInput] = textinput.New()
@@ -58,6 +62,10 @@ func NewConfigModel() ConfigModel {
 	m.inputs[stageInput].CharLimit = 200
 	m.inputs[stageInput].Width = 50
 	m.inputs[stageInput].Prompt = "Stage:  "
+	// Prepopulate from environment variable if set
+	if stage := os.Getenv("STAGE"); stage != "" {
+		m.inputs[stageInput].SetValue(stage)
+	}
 
 	// Min size input
 	m.inputs[minSizeInput] = textinput.New()
