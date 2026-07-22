@@ -71,10 +71,29 @@ type Copier interface {
 	CopyTo(server, localFile, remoteDir string, progressFunc func(line string)) error
 }
 
+// windowsScpPath returns Windows OpenSSH's scp to avoid MSYS2 path mangling.
+func windowsScpPath() string {
+	candidates := []string{
+		`C:\Windows\System32\OpenSSH\scp.exe`,
+		`C:\Windows\SysWOW64\OpenSSH\scp.exe`,
+	}
+	for _, p := range candidates {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
 func SelectCopier(run runner.Runner) (Copier, error) {
 	if runtime.GOOS != "windows" {
 		if _, err := exec.LookPath("rsync"); err == nil {
 			return RsyncCopier{Run: run}, nil
+		}
+	} else {
+		// On Windows prefer the native OpenSSH scp to avoid MSYS2 path mangling
+		if p := windowsScpPath(); p != "" {
+			return ScpCopier{Run: run, Bin: p}, nil
 		}
 	}
 
@@ -205,11 +224,19 @@ func (c RsyncCopier) CopyTo(server, localFile, remoteDir string, progressFunc fu
 
 type ScpCopier struct {
 	Run runner.Runner
+	Bin string // path to scp binary; defaults to "scp" if empty
+}
+
+func (c ScpCopier) bin() string {
+	if c.Bin != "" {
+		return c.Bin
+	}
+	return "scp"
 }
 
 func (c ScpCopier) CopyFrom(server, remotePath, localDir string, progressFunc func(line string)) (string, error) {
 	cmd := c.Run(
-		"scp",
+		c.bin(),
 		server+":"+remotePath,
 		localDir,
 	)
@@ -263,7 +290,7 @@ func (c ScpCopier) CopyFrom(server, remotePath, localDir string, progressFunc fu
 
 func (c ScpCopier) CopyTo(server, localFile, remoteDir string, progressFunc func(line string)) error {
 	cmd := c.Run(
-		"scp",
+		c.bin(),
 		localFile,
 		server+":"+remoteDir+"/"+filepath.Base(localFile),
 	)

@@ -411,6 +411,8 @@ func (m ProcessingModel) processFile() tea.Cmd {
 		// Cleanup phase
 		msgChan <- PhaseChangeMsg{Phase: PhaseCleanup}
 		if err := core.RemoveOriginalFromServer(m.config.Server, file.Path, m.runner); err != nil {
+			_ = os.Remove(localInput)
+			_ = os.Remove(localOutput)
 			msgChan <- FileCompleteMsg{
 				FileIndex: fileIndex,
 				Err:       fmt.Errorf("cleanup failed: %w", err),

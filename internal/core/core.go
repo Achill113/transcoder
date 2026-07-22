@@ -48,71 +48,91 @@ func Run(
 		return nil
 	}
 
+	var failed []string
+
 	for i, f := range files {
 		logf("(%d/%d) Starting: %s", i+1, len(files), f.Path)
 
-		localInput, err := copier.CopyFrom(server, f.Path, localStage, nil)
-		if err != nil {
-			return err
+		if err := processFile(ctx, i+1, len(files), f, server, localStage, run, copier); err != nil {
+			logf("(%d/%d) ERROR skipping %s: %v", i+1, len(files), filepath.Base(f.Path), err)
+			failed = append(failed, f.Path)
+			// Clean up any partial local files
+			base := filepath.Join(localStage, filepath.Base(f.Path))
+			os.Remove(base)
+			os.Remove(strings.TrimSuffix(base, ".mkv") + "_h265.mkv")
 		}
-
-		logf("(%d/%d) Copied locally: %s", i+1, len(files), filepath.Base(localInput))
-
-		localOutput := strings.TrimSuffix(localInput, ".mkv") + "_h265.mkv"
-
-		logf("(%d/%d) Transcoding…", i+1, len(files))
-		if err := Transcode(ctx, localInput, localOutput, run, nil); err != nil {
-			return err
-		}
-
-		logf("(%d/%d) Transcode complete", i+1, len(files))
-
-		if err := copier.CopyTo(server, localOutput, filepath.Dir(f.Path), nil); err != nil {
-			return err
-		}
-
-		logf("(%d/%d) Uploaded result", i+1, len(files))
-
-		// Remove the original file from the server
-		logf("(%d/%d) Removing original file from server", i+1, len(files))
-		if err := run("ssh", server, "sh", "-c", fmt.Sprintf("rm -f %q", f.Path)).Run(); err != nil {
-			return fmt.Errorf("failed to remove original file %s: %w", f.Path, err)
-		}
-
-		logf("(%d/%d) Removed original file from server", i+1, len(files))
-
-		if err := os.Remove(localInput); err != nil {
-			return fmt.Errorf("failed to remove local input file %s: %w", localInput, err)
-		}
-
-		if err := os.Remove(localOutput); err != nil {
-			return fmt.Errorf("failed to remove local output file %s: %w", localOutput, err)
-		}
-
-		logf("(%d/%d) Finished: %s", i+1, len(files), f.Path)
 	}
 
+	if len(failed) > 0 {
+		logf("Completed with %d failure(s):", len(failed))
+		for _, p := range failed {
+			logf("  FAILED: %s", p)
+		}
+	} else {
+		logf("All files processed successfully.")
+	}
+	return nil
+}
+
+func processFile(ctx context.Context, idx, total int, f RemoteFile, server, localStage string, run runner.Runner, copier copier.Copier) error {
+	localInput, err := copier.CopyFrom(server, f.Path, localStage, nil)
+	if err != nil {
+		return fmt.Errorf("download failed: %w", err)
+	}
+
+	logf("(%d/%d) Copied locally: %s", idx, total, filepath.Base(localInput))
+
+	localOutput := strings.TrimSuffix(localInput, ".mkv") + "_h265.mkv"
+
+	logf("(%d/%d) Transcoding…", idx, total)
+	if err := Transcode(ctx, localInput, localOutput, run, nil); err != nil {
+		os.Remove(localInput)
+		return fmt.Errorf("transcode failed: %w", err)
+	}
+
+	logf("(%d/%d) Transcode complete", idx, total)
+
+	if err := copier.CopyTo(server, localOutput, filepath.Dir(f.Path), nil); err != nil {
+		os.Remove(localInput)
+		os.Remove(localOutput)
+		return fmt.Errorf("upload failed: %w", err)
+	}
+
+	logf("(%d/%d) Uploaded result", idx, total)
+
+	logf("(%d/%d) Removing original file from server", idx, total)
+	sshBin := sshPath()
+	rmCmd := run(sshBin, server, fmt.Sprintf("rm -f %q", f.Path))
+	if err := rmCmd.Run(); err != nil {
+		os.Remove(localInput)
+		os.Remove(localOutput)
+		return fmt.Errorf("failed to remove original: %w", err)
+	}
+
+	logf("(%d/%d) Removed original file from server", idx, total)
+
+	os.Remove(localInput)
+	os.Remove(localOutput)
+
+	logf("(%d/%d) Finished: %s", idx, total, f.Path)
 	return nil
 }
 
 func DiscoverRemote(server, root string, minSizeGb int64, run runner.Runner) ([]RemoteFile, error) {
-	cmd := run(
-		"ssh",
-		server,
-		"sh", "-c",
-		fmt.Sprintf(
-			`set +H; exec find %q -type f -name '*.mkv' -size +%dG ! -name '*_h265.mkv'`,
-			root,
-			minSizeGb,
-		),
+	findArg := fmt.Sprintf(
+		`find %q -type f -name '*.mkv' -size +%dG ! -name '*_h265.mkv' 2>/dev/null`,
+		root,
+		minSizeGb,
 	)
+	sshBin := sshPath()
+	cmd := run(sshBin, server, findArg)
 
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf(
-			"discoverRemote failed: %w\n%s",
+			"discoverRemote failed: %w\noutput: %s",
 			err,
-			out,
+			string(out),
 		)
 	}
 
@@ -258,11 +278,23 @@ func MakeOutputPath(input string) string {
 
 // RemoveOriginalFromServer removes the original file from the remote server
 func RemoveOriginalFromServer(server, remotePath string, run runner.Runner) error {
-	safePath := strings.ReplaceAll(remotePath, "(", `\(`)
-	safePath = strings.ReplaceAll(safePath, ")", `\)`)
-	safePath = strings.ReplaceAll(safePath, " ", `\ `)
+	return run(sshPath(), server, fmt.Sprintf("rm -f -- %q", remotePath)).Run()
+}
 
-	return run("ssh", server, "rm", "-f", "--", safePath).Run()
+// sshPath returns the path to the system SSH binary, preferring Windows
+// OpenSSH over Git Bash's MSYS2 ssh.exe which mangles Unix path arguments.
+func sshPath() string {
+	// Windows OpenSSH doesn't perform MSYS2 path conversion
+	candidates := []string{
+		`C:\Windows\System32\OpenSSH\ssh.exe`,
+		`C:\Windows\SysWOW64\OpenSSH\ssh.exe`,
+	}
+	for _, p := range candidates {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return "ssh"
 }
 
 func indexOfByte(data []byte, char byte) int {

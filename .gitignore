@@ -1,3 +1,5 @@
 tmp/
 bin/
-transcoder
+/transcoder
+/transcoder.exe
+/transcoder.exe~

@@ -25,6 +25,7 @@ type Model struct {
 	copier          copier.Copier
 	width           int
 	height          int
+	autoSelectAll   bool
 
 	// Store config for later use
 	config ProcessConfig
@@ -36,6 +37,21 @@ func New(run runner.Runner, cp copier.Copier) Model {
 		configModel: NewConfigModel(),
 		runner:      run,
 		copier:      cp,
+	}
+}
+
+func NewWithConfig(run runner.Runner, cp copier.Copier, server, path, stage string, minSizeGb int64, autoSelectAll bool) Model {
+	return Model{
+		screen: ScreenDiscovery,
+		config: ProcessConfig{
+			Server:    server,
+			Stage:     stage,
+			MinSizeGb: minSizeGb,
+		},
+		discoveryModel: NewDiscoveryModel(server, path, minSizeGb, run),
+		runner:         run,
+		copier:         cp,
+		autoSelectAll:  autoSelectAll,
 	}
 }
 
@@ -104,6 +120,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// 	// No files found, quit
 		// 	return m, tea.Quit
 		// }
+
+		if m.autoSelectAll {
+			// Skip selection screen — process all discovered files
+			m.screen = ScreenProcessing
+			m.processingModel = NewProcessingModel(msg.Files, m.config, m.runner, m.copier)
+			cmds := []tea.Cmd{m.processingModel.Init()}
+			if m.width > 0 && m.height > 0 {
+				cmds = append(cmds, func() tea.Msg {
+					return tea.WindowSizeMsg{Width: m.width, Height: m.height}
+				})
+			}
+			return m, tea.Batch(cmds...)
+		}
 
 		// Transition to selection
 		m.screen = ScreenSelection
