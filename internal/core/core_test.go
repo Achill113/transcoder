@@ -19,19 +19,25 @@ func TestRemoveOriginalFromServer(t *testing.T) {
 			name:       "simple path",
 			server:     "user@server",
 			remotePath: "/media/file.mkv",
-			wantArgs:   []string{"ssh", "user@server", "rm", "-f", "--", "/media/file.mkv"},
+			wantArgs:   []string{sshPath(), "user@server", `rm -f -- "/media/file.mkv"`},
 		},
 		{
 			name:       "path with spaces",
 			server:     "user@server",
 			remotePath: "/media/my file.mkv",
-			wantArgs:   []string{"ssh", "user@server", "rm", "-f", "--", "/media/my\\ file.mkv"},
+			wantArgs:   []string{sshPath(), "user@server", `rm -f -- "/media/my file.mkv"`},
 		},
 		{
 			name:       "path with parentheses",
 			server:     "user@server",
 			remotePath: "/media/show (2020).mkv",
-			wantArgs:   []string{"ssh", "user@server", "rm", "-f", "--", "/media/show\\ \\(2020\\).mkv"},
+			wantArgs:   []string{sshPath(), "user@server", `rm -f -- "/media/show (2020).mkv"`},
+		},
+		{
+			name:       "path with apostrophe",
+			server:     "user@server",
+			remotePath: "/media/A Knight's Tale.mkv",
+			wantArgs:   []string{sshPath(), "user@server", `rm -f -- "/media/A Knight's Tale.mkv"`},
 		},
 	}
 

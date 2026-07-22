@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Achill113/transcoder/internal/core"
@@ -11,6 +12,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// isSSHBinary reports whether name refers to an ssh executable, regardless
+// of whether it's the bare "ssh" or an absolute path to ssh.exe (sshPath()
+// resolves to the latter on machines with Windows OpenSSH installed).
+func isSSHBinary(name string) bool {
+	base := strings.ToLower(filepath.Base(name))
+	return base == "ssh" || base == "ssh.exe"
+}
 
 /* -------- fake command runner -------- */
 
@@ -32,27 +41,20 @@ func TestHelperProcess(t *testing.T) {
 	}
 
 	args := os.Args
-	switch args[3] {
-	case "ssh":
-		// Args format: ... "ssh" server "sh" "-c" "command"
-		if len(args) > 7 && args[5] == "sh" && args[6] == "-c" {
-			// Check what command is being run
-			cmd := args[7]
-			if len(cmd) >= 2 && cmd[:2] == "rm" {
-				// rm command - just succeed
-			} else {
-				// find command - output file list
-				_, _ = os.Stdout.WriteString("/media/movie.mkv\n")
-			}
+	switch {
+	case isSSHBinary(args[3]):
+		// Args format: ... <ssh> server "<command>"
+		if len(args) > 5 && len(args[5]) >= 2 && args[5][:2] == "rm" {
+			// rm command - just succeed
 		} else {
-			// Old format or unknown - output file list
+			// find command - output file list
 			_, _ = os.Stdout.WriteString("/media/movie.mkv\n")
 		}
-	case "rsync":
+	case args[3] == "rsync":
 		// create local staged file
 		dst := args[len(args)-1]
 		_ = os.WriteFile(filepath.Join(dst, "movie.mkv"), []byte("data"), 0644)
-	case "HandBrakeCLI":
+	case args[3] == "HandBrakeCLI":
 		out := args[argsLen(args, "-o")+1]
 		_ = os.WriteFile(out, []byte("encoded"), 0644)
 	}
@@ -94,10 +96,10 @@ func TestDiscoverRemote_CommandFormat(t *testing.T) {
 
 	_, _ = core.DiscoverRemote("user@server", "/media", 5, mockRunner)
 
-	// Verify command format
-	require.GreaterOrEqual(t, len(capturedArgs), 4)
-	assert.Equal(t, "ssh", capturedArgs[0])
+	// Verify command format: ssh <server> <single find command string>
+	require.Len(t, capturedArgs, 3)
+	assert.True(t, isSSHBinary(capturedArgs[0]), "expected an ssh binary, got %q", capturedArgs[0])
 	assert.Equal(t, "user@server", capturedArgs[1])
-	assert.Equal(t, "sh", capturedArgs[2])
-	assert.Equal(t, "-c", capturedArgs[3])
+	assert.Contains(t, capturedArgs[2], `find "/media"`)
+	assert.Contains(t, capturedArgs[2], "-size +5G")
 }
