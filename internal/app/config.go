@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Achill113/transcoder/internal/core"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -181,6 +182,7 @@ func (m ConfigModel) submit() tea.Cmd {
 		if stage == "" {
 			stage = os.TempDir()
 		}
+		stage = core.ExpandPath(stage)
 
 		// Parse min size
 		minSizeGb := int64(5)

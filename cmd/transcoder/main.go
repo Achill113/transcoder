@@ -23,6 +23,7 @@ func main() {
 	cli := flag.Bool("cli", false, "Run in headless CLI mode (no TUI)")
 	dryRun := flag.Bool("dry-run", false, "List files that would be processed without transcoding (requires -cli)")
 	flag.Parse()
+	*stage = core.ExpandPath(*stage)
 
 	runner := exec.Command
 	cp, err := copier.SelectCopier(runner)
