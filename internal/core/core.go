@@ -164,6 +164,9 @@ func Transcode(ctx context.Context, input, output string, run runner.Runner, pro
 		"-i", input,
 		"-o", output,
 		"--preset", preset,
+		// Keep the English track even when it is not first; fall back to any language.
+		"--audio-lang-list", "eng,und",
+		"--first-audio",
 	)
 
 	// Discard stdout but capture stderr for progress
