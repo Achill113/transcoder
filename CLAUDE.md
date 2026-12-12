@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A Go TUI (Bubble Tea) application that discovers large `.mkv` files on a remote SSH server, downloads them, transcodes them to H.265 via `HandBrakeCLI`, uploads the result back, and deletes the original. It also has a headless `-cli` mode for scripting.
+A Go TUI (Bubble Tea) application that discovers large `.mkv` files on a remote SSH server, downloads them, transcodes them to H.265 (ffmpeg + VAAPI on Linux, `HandBrakeCLI` elsewhere), uploads the result back, and deletes the original. It also has a headless `-cli` mode for scripting.
 
 ## Commands
 
@@ -18,7 +18,7 @@ golangci-lint run                         # lint (installed locally; no repo con
 
 CI (`.github/workflows/ci.yml`) runs `go test -v ./...`, then a coverage run, then cross-compiles for linux/windows/darwin (amd64+arm64) on tags, and publishes a GitHub release for `v*` tags.
 
-Requires Go 1.24+, `HandBrakeCLI` on PATH, SSH access to the target server, and `rsync` (or `scp` fallback).
+Requires Go 1.24+, `ffmpeg`/`ffprobe` with VAAPI and libplacebo on Linux (`HandBrakeCLI` on other OSes), SSH access to the target server, and `rsync` (or `scp` fallback).
 
 ## Architecture
 
@@ -32,8 +32,8 @@ Requires Go 1.24+, `HandBrakeCLI` on PATH, SSH access to the target server, and 
 - TUI mode (default): drives `internal/app.Model`, a Bubble Tea state machine with four screens (`ScreenConfig` → `ScreenDiscovery` → `ScreenSelection` → `ScreenProcessing`), each screen having its own sub-model/`Update`/`View` in its own file (`config.go`, `discovery.go`, `selection.go`, `processing.go`). Screen transitions happen via typed messages defined in `messages.go` (`ConfigCompleteMsg` → `FilesDiscoveredMsg` → `SelectionCompleteMsg` → `AllFilesProcessedMsg`). If `-server`/`-path` flags are given, the TUI skips straight to `ScreenDiscovery` (`app.NewWithConfig`); `-select-all` additionally skips the selection screen.
 - Headless CLI mode (`-cli`): calls `core.Run` directly, which does discovery → per-file (download → transcode → upload → remove-original) synchronously, logging to stdout. Supports `-dry-run` to only list matched files.
 
-**Processing model concurrency:** `ProcessingModel.processFile` (in `internal/app/processing.go`) runs the download/transcode/upload/cleanup pipeline for one file in a goroutine, streaming progress back to the Bubble Tea event loop over a `chan tea.Msg`, with a self-perpetuating `listenForMessages` `tea.Cmd` that re-arms itself after each message (the `ContinueCmd` field pattern on `PhaseChangeMsg`/`CopyProgressMsg`/`TranscodeProgressMsg`). Progress percentages/FPS/ETA are parsed from HandBrake and rsync's stdout by `internal/app/progress.go`.
+**Processing model concurrency:** `ProcessingModel.processFile` (in `internal/app/processing.go`) runs the download/transcode/upload/cleanup pipeline for one file in a goroutine, streaming progress back to the Bubble Tea event loop over a `chan tea.Msg`, with a self-perpetuating `listenForMessages` `tea.Cmd` that re-arms itself after each message (the `ContinueCmd` field pattern on `PhaseChangeMsg`/`CopyProgressMsg`/`TranscodeProgressMsg`). `core.Transcode` reports progress as `core.TranscodeProgress`; HandBrake output is parsed in `internal/core/handbrake_progress.go`, ffmpeg's `-progress` output in `internal/core/ffmpeg.go`, and rsync's in `internal/app/progress.go`.
 
 **Path normalization:** `main.go` strips/re-adds a leading `/` on `-path` to work around a Git Bash/MSYS2 quirk where paths starting with `/` get expanded as if they were Windows paths.
 
-**HandBrake preset:** hardcoded to `"H.265 VCN 1080p"` as the `preset` constant in `internal/core/core.go` — this is the one place to change if the target encode profile changes.
+**Transcode backends:** `core.Transcode` switches on `runtime.GOOS`. On Linux, `transcodeFFmpeg` (`internal/core/ffmpeg.go`) probes the file with ffprobe and builds a VAAPI pipeline in the pure, unit-tested `buildFFmpegArgs`: GPU decode for h264/hevc/av1/vp9 (software decode + `hwupload` otherwise), `scale_vaapi` to fit 1080p, HDR/Dolby Vision tone-mapped to SDR with `libplacebo`, `hevc_vaapi` CQP encode, one audio track (eng → und → first) copied if AAC/AC-3/E-AC-3 else re-encoded to AC-3 ≤5.1 for Fire TV/Plex direct play, subtitles dropped. The render node is the GPU with the most VRAM unless `TRANSCODER_VAAPI_DEVICE` is set. ffmpeg's libplacebo filter fails when given an explicit ffmpeg Vulkan device on this setup, hence the `hwdownload`→libplacebo→`hwupload` hop. Elsewhere, HandBrakeCLI runs with the `preset` constant (`"H.265 VCN 1080p"`) in `internal/core/core.go`.

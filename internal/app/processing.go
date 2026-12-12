@@ -371,17 +371,13 @@ func (m ProcessingModel) processFile() tea.Cmd {
 		msgChan <- PhaseChangeMsg{Phase: PhaseTranscode}
 		localOutput := core.MakeOutputPath(localInput)
 
-		// Create progress tracker for HandBrake frame-based progress
-		progressTracker := NewHandBrakeProgressTracker()
-
-		if err := core.Transcode(m.ctx, localInput, localOutput, m.runner, func(line string) {
-			details := progressTracker.ParseProgressDetails(line)
+		if err := core.Transcode(m.ctx, localInput, localOutput, m.runner, func(p core.TranscodeProgress) {
 			msgChan <- TranscodeProgressMsg{
-				Line:    line,
-				Percent: details.Percent,
-				FPS:     details.FPS,
-				AvgFPS:  details.AvgFPS,
-				ETA:     details.ETA,
+				Line:    p.Line,
+				Percent: p.Percent,
+				FPS:     p.FPS,
+				AvgFPS:  p.AvgFPS,
+				ETA:     p.ETA,
 			}
 		}); err != nil {
 			_ = os.Remove(localOutput)

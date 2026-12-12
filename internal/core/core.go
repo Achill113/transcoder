@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/Achill113/transcoder/internal/runner"
 )
 
+// preset is the HandBrake preset used on non-Linux systems.
 const preset = "H.265 VCN 1080p"
 
 type RemoteFile struct {
@@ -157,8 +159,26 @@ func DiscoverRemote(server, root string, minSizeGb int64, run runner.Runner) ([]
 	return files, scanner.Err()
 }
 
-func Transcode(ctx context.Context, input, output string, run runner.Runner, progressFunc func(line string)) error {
-	// Create command with context for cancellation support
+// TranscodeProgress is one progress update from a running transcode.
+type TranscodeProgress struct {
+	Line    string // human-readable status line
+	Percent float64
+	FPS     float64
+	AvgFPS  float64 // HandBrake only
+	ETA     string  // e.g. 00h15m32s
+}
+
+// Transcode converts input to an H.265 1080p output. On Linux it uses ffmpeg
+// with VAAPI so the whole pipeline runs on the GPU; elsewhere it uses
+// HandBrakeCLI with the preset constant.
+func Transcode(ctx context.Context, input, output string, run runner.Runner, progressFunc func(TranscodeProgress)) error {
+	if runtime.GOOS == "linux" {
+		return transcodeFFmpeg(ctx, input, output, run, progressFunc)
+	}
+	return transcodeHandBrake(ctx, input, output, progressFunc)
+}
+
+func transcodeHandBrake(ctx context.Context, input, output string, progressFunc func(TranscodeProgress)) error {
 	cmd := exec.CommandContext(ctx,
 		"HandBrakeCLI",
 		"-i", input,
@@ -169,102 +189,51 @@ func Transcode(ctx context.Context, input, output string, run runner.Runner, pro
 		"--first-audio",
 	)
 
-	// Discard stdout but capture stderr for progress
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return fmt.Errorf("failed to create stdout pipe: %w", err)
 	}
 
-	// cmd.Stdout = io.Discard
-
-	// Capture stderr to parse progress
-	// stderr, err := cmd.StderrPipe()
-	// if err != nil {
-	// 	return fmt.Errorf("failed to create stderr pipe: %w", err)
-	// }
-
-	// Start the command
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 
-	// Read stderr in a goroutine and send progress updates
+	tracker := NewHandBrakeProgressTracker()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		stdOutScanner := bufio.NewScanner(stdout)
-
-		// Custom split function to handle both \n and \r
-		stdOutScanner.Split(func(data []byte, atEOF bool) (advance int, token []byte, err error) {
+		scanner := bufio.NewScanner(stdout)
+		// HandBrake redraws its progress line with \r, so split on \r and \n.
+		scanner.Split(func(data []byte, atEOF bool) (advance int, token []byte, err error) {
 			if atEOF && len(data) == 0 {
 				return 0, nil, nil
 			}
-			// Look for \r or \n
 			if i := indexOfByte(data, '\n'); i >= 0 {
-				// Found newline
 				return i + 1, dropCRByte(data[0:i]), nil
 			}
 			if i := indexOfByte(data, '\r'); i >= 0 {
-				// Found carriage return
-				// Check if next char is \n (CRLF)
 				if i+1 < len(data) && data[i+1] == '\n' {
 					return i + 2, data[0:i], nil
 				}
 				return i + 1, data[0:i], nil
 			}
-			// If at EOF, return what we have
 			if atEOF {
 				return len(data), dropCRByte(data), nil
 			}
-			// Request more data
 			return 0, nil, nil
 		})
 
-		for stdOutScanner.Scan() {
-			line := stdOutScanner.Text()
+		for scanner.Scan() {
+			line := scanner.Text()
 			if progressFunc != nil {
-				progressFunc(line)
+				d := tracker.ParseProgressDetails(line)
+				progressFunc(TranscodeProgress{Line: line, Percent: d.Percent, FPS: d.FPS, AvgFPS: d.AvgFPS, ETA: d.ETA})
 			}
 		}
-
-		// scanner := bufio.NewScanner(stderr)
-		// // Custom split function to handle both \n and \r
-		// scanner.Split(func(data []byte, atEOF bool) (advance int, token []byte, err error) {
-		// 	if atEOF && len(data) == 0 {
-		// 		return 0, nil, nil
-		// 	}
-		// 	// Look for \r or \n
-		// 	if i := indexOfByte(data, '\n'); i >= 0 {
-		// 		// Found newline
-		// 		return i + 1, dropCRByte(data[0:i]), nil
-		// 	}
-		// 	if i := indexOfByte(data, '\r'); i >= 0 {
-		// 		// Found carriage return
-		// 		// Check if next char is \n (CRLF)
-		// 		if i+1 < len(data) && data[i+1] == '\n' {
-		// 			return i + 2, data[0:i], nil
-		// 		}
-		// 		return i + 1, data[0:i], nil
-		// 	}
-		// 	// If at EOF, return what we have
-		// 	if atEOF {
-		// 		return len(data), dropCRByte(data), nil
-		// 	}
-		// 	// Request more data
-		// 	return 0, nil, nil
-		// })
-
-		// for scanner.Scan() {
-		// 	line := scanner.Text()
-		// 	if progressFunc != nil {
-		// 		progressFunc(line)
-		// 	}
-		// }
 	}()
 
-	// Wait for command to complete
 	err = cmd.Wait()
-	<-done // Wait for stderr reading to finish
+	<-done
 
 	if err != nil {
 		_ = os.Remove(output)

@@ -14,12 +14,13 @@ A Terminal User Interface (TUI) application for transcoding video files on remot
 - **Selective Processing**: Choose which files to transcode with an interactive file selector
 - **Progress Tracking**: Real-time progress bars for download, transcode, and upload phases
 - **Automatic Cleanup**: Removes original files after successful transcoding
-- **H.265 Encoding**: Uses HandBrake's VCN 1080p preset for efficient compression
+- **H.265 Encoding**: 1080p H.265 output. On Linux, ffmpeg runs the whole pipeline (decode, scale, HDR tone-mapping, encode) on the GPU via VAAPI; elsewhere it uses HandBrake's VCN 1080p preset
 
 ## Prerequisites
 
 - Go 1.24.0 or higher
-- [HandBrakeCLI](https://handbrake.fr/downloads2.php) installed and available in PATH
+- **Linux:** `ffmpeg` and `ffprobe` built with VAAPI and libplacebo, plus a VAAPI-capable GPU (AMD/Mesa tested)
+- **Windows/macOS:** [HandBrakeCLI](https://handbrake.fr/downloads2.php) installed and available in PATH
 - SSH access to the remote server
 - `rsync` for file transfers (or `scp` as fallback)
 
@@ -71,7 +72,7 @@ Watch real-time progress as files are:
 
 1. **File Discovery**: Connects to your server via SSH and searches for `.mkv` files larger than the specified threshold
 2. **Download**: Uses rsync/scp to transfer files to your local staging directory
-3. **Transcode**: Converts files using HandBrakeCLI with the "H.265 VCN 1080p" preset
+3. **Transcode**: Converts to 1080p H.265 with one audio track (English if present). On Linux this uses ffmpeg on the GPU, tone-maps HDR/Dolby Vision to SDR, and re-encodes audio Fire TV can't play directly (DTS, TrueHD, …) to AC-3 5.1; elsewhere it uses HandBrakeCLI with the "H.265 VCN 1080p" preset
 4. **Upload**: Transfers the transcoded file back to the original directory on the server
 5. **Cleanup**: Removes both the original remote file and local temporary files
 
@@ -99,4 +100,6 @@ go test ./...
 
 ## Configuration
 
-The application uses HandBrake's "H.265 VCN 1080p" preset by default. To modify the preset, edit the `preset` constant in `internal/core/core.go`.
+On Linux the encode settings live in `internal/core/ffmpeg.go` (`videoQP`, `maxWidth`/`maxHeight`, `directPlayAudio`). The GPU with the most VRAM is used; set `TRANSCODER_VAAPI_DEVICE=/dev/dri/renderD129` (for example) to pick another.
+
+On other platforms the application uses HandBrake's "H.265 VCN 1080p" preset. To modify it, edit the `preset` constant in `internal/core/core.go`.
